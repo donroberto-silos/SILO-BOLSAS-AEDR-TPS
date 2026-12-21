@@ -1,0 +1,384 @@
+import { firebaseConfig } from "./config.js";
+import {
+  initializeApp, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, writeBatch
+} from "./vendor/firebase.js";
+
+const ALPH = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtKg = n => Math.round(n || 0).toLocaleString("es-AR") + " kg";
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); };
+const fmtDate = s => { if (!s) return "–"; const [y,m,d] = s.slice(0,10).split("-"); return d + "/" + m + "/" + y; };
+const TIPOS = {alimentacion:"Alimentación", venta:"Venta", baja:"Baja"};
+const APP_URL = location.origin + location.pathname.replace(/index\.html$/, "");
+
+let fs = null, auth = null, me = null;
+let silos = new Map(), movs = [], loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
+let current = null, movTipo = "alimentacion", editing = null, presetCode = null;
+
+/* ---------- códigos ---------- */
+function checkChar(b){ let s = 0; for (let i = 0; i < b.length; i++) s += ALPH.indexOf(b[i]) * (i + 2); return ALPH[s % 32]; }
+function newCode(){
+  for (;;) { const a = new Uint8Array(5); crypto.getRandomValues(a); const b = [...a].map(x => ALPH[x % 32]).join(""); const c = "SB-" + b + "-" + checkChar(b); if (!silos.has(c)) return c; }
+}
+function normCode(raw){
+  const t = String(raw || "").toUpperCase();
+  const m = t.match(/SB-?\s*([0-9A-Z]{5})-?\s*([0-9A-Z])/);
+  let s = m ? m[1] + m[2] : t.replace(/^SB/, "").replace(/[^0-9A-Z]/g, "");
+  s = s.replace(/O/g,"0").replace(/[IL]/g,"1").replace(/U/g,"V");
+  if (s.length !== 6) return {ok:false, msg:"El código tiene 6 caracteres después de SB (ej.: SB-7K3QX-M)."};
+  if ([...s].some(ch => !ALPH.includes(ch))) return {ok:false, msg:"Hay un carácter no válido."};
+  if (checkChar(s.slice(0,5)) !== s[5]) return {ok:false, msg:"El dígito de control no coincide. Revisá que el código esté bien escrito."};
+  return {ok:true, code:"SB-" + s.slice(0,5) + "-" + s[5]};
+}
+
+/* ---------- QR y etiquetas ---------- */
+const qrPayload = code => APP_URL + "#" + code;
+function qrMatrix(text){ const q = qrcode(0, "H"); q.addData(text); q.make(); return {n:q.getModuleCount(), dark:(r,c) => q.isDark(r,c)}; }
+function qrSvg(text){
+  const {n, dark} = qrMatrix(text), m = 4; let d = "";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (dark(r,c)) d += "M" + (c+m) + " " + (r+m) + "h1v1h-1z";
+  return '<svg viewBox="0 0 ' + (n+2*m) + " " + (n+2*m) + '" shape-rendering="crispEdges" role="img" aria-label="Código QR"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
+function labelHtml(code, sub){
+  return '<div class="label"><div style="font:600 15px Outfit,sans-serif">Antiguas Estancias Don Roberto</div>' + qrSvg(qrPayload(code)) + '<div class="code">' + esc(code) + '</div><div style="font-size:13px">' + esc(sub) + '</div></div>';
+}
+function labelCanvas(code, sub){
+  const {n, dark} = qrMatrix(qrPayload(code)), W = 1000, pad = 60, sz = W - 2*pad, cell = sz / (n + 8);
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = W + 330; const x = cv.getContext("2d");
+  x.fillStyle = "#fff"; x.fillRect(0,0,cv.width,cv.height); x.fillStyle = "#000";
+  x.fillRect(0,0,W,16); x.fillRect(0,cv.height-16,W,16); x.fillRect(0,0,16,cv.height); x.fillRect(W-16,0,16,cv.height);
+  x.textAlign = "center"; x.font = "600 44px Outfit, Inter, sans-serif"; x.fillText("Antiguas Estancias Don Roberto", W/2, 90);
+  const oy = 110;
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (dark(r,c)) x.fillRect(Math.floor(pad + (c+4)*cell), Math.floor(oy + (r+4)*cell), Math.ceil(cell), Math.ceil(cell));
+  x.font = "700 110px ui-monospace, Menlo, monospace"; x.fillText(code, W/2, oy + sz + 110);
+  x.font = "500 44px Inter, sans-serif"; x.fillText(sub, W/2, oy + sz + 180);
+  return cv;
+}
+
+/* ---------- coordenadas ---------- */
+function parseCoords(t){
+  t = String(t || "").trim(); if (!t) return null;
+  const m = t.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || t.match(/[?&](?:q|ll|query)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i) || t.match(/(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)/);
+  if (m) { const lat = +m[1], lng = +m[2]; if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return {lat, lng}; }
+  const dms = [...t.matchAll(/(\d+)°\s*(\d+)['’]\s*([\d.]+)["”]?\s*([NSEWO])/gi)];
+  if (dms.length === 2) { const v = d => (+d[1] + d[2]/60 + d[3]/3600) * (/[SWO]/i.test(d[4]) ? -1 : 1); return {lat:v(dms[0]), lng:v(dms[1])}; }
+  return null;
+}
+const mapsUrl = s => "https://www.google.com/maps/search/?api=1&query=" + s.lat + "," + s.lng;
+const HINT = "Parate en la cabecera del silo bolsa y tocá “Tomar mi ubicación”. También podés pegar coordenadas o un enlace de Google Maps.";
+function showCoordHint(acc){
+  const p = parseCoords($("coords").value), h = $("coordHint");
+  if (p) h.innerHTML = 'Ubicación: <b>' + p.lat.toFixed(5) + ', ' + p.lng.toFixed(5) + '</b>' + (acc ? ' (precisión ±' + Math.round(acc) + ' m)' : '') + ' · <a href="' + mapsUrl(p) + '" target="_blank" rel="noopener">ver en el mapa</a>';
+  else if ($("coords").value) h.innerHTML = '<span style="color:var(--red)">No reconozco esas coordenadas. Pegá algo como -34.60372, -58.38159.</span>';
+  else h.textContent = HINT;
+}
+$("coords").addEventListener("input", () => showCoordHint());
+$("bGps").addEventListener("click", () => {
+  if (!navigator.geolocation) { $("coordHint").textContent = "Este teléfono no permite tomar la ubicación. Pegá las coordenadas."; return; }
+  $("bGps").disabled = true; $("coordHint").textContent = "Buscando señal GPS…";
+  navigator.geolocation.getCurrentPosition(p => {
+    $("bGps").disabled = false;
+    $("coords").value = p.coords.latitude.toFixed(6) + ", " + p.coords.longitude.toFixed(6);
+    showCoordHint(p.coords.accuracy);
+  }, e => {
+    $("bGps").disabled = false;
+    $("coordHint").innerHTML = '<span style="color:var(--red)">' + (e.code === 1 ? "No diste permiso de ubicación. En iPhone: Ajustes › Privacidad › Localización › Safari › Mientras se usa." : "No se pudo obtener la ubicación. Probá a cielo abierto o pegá las coordenadas.") + '</span>';
+  }, {enableHighAccuracy:true, timeout:20000, maximumAge:0});
+});
+
+/* ---------- derivados ---------- */
+function movsOf(id){ return movs.filter(m => m.siloId === id).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0) - (a.creadoEn||0)); }
+function restante(s){ return Math.max(0, (s.kgInicial||0) - movsOf(s.codigo).reduce((t,m) => t + (m.tipo === "baja" ? 0 : (m.kg||0)), 0)); }
+
+/* ---------- vistas ---------- */
+const VIEWS = ["inicio","nuevo","silo","historial","etiquetas","ayuda"];
+function route(){
+  const h = decodeURIComponent(location.hash.slice(1));
+  let v = "inicio";
+  if (/^SB-?/i.test(h)) v = "silo"; else if (VIEWS.includes(h)) v = h;
+  VIEWS.forEach(x => $("v-" + x).classList.toggle("hide", x !== v));
+  ["inicio","nuevo","historial","etiquetas","ayuda"].forEach(x => $("n-" + x).classList.toggle("on", x === v));
+  if (v !== "nuevo") { editing = null; presetCode = null; }
+  if (v === "silo") { const r = normCode(h); current = r.ok ? r.code : h.toUpperCase(); renderSilo(); }
+  if (v === "nuevo" && !editing) resetForm();
+  if (v === "historial") renderHist();
+  if (v === "etiquetas" && !$("sheet").children.length) genLabels();
+  window.scrollTo(0,0);
+}
+addEventListener("hashchange", route);
+
+function renderHome(){
+  const all = [...silos.values()], act = all.filter(s => s.estado !== "baja");
+  $("sAct").textContent = loaded ? act.length : "–";
+  $("sBaja").textContent = loaded ? all.length - act.length : "–";
+  $("sKg").textContent = loaded ? (act.reduce((t,s) => t + restante(s), 0)/1000).toLocaleString("es-AR", {maximumFractionDigits:1}) : "–";
+  const g = {}; act.forEach(s => g[s.grano] = (g[s.grano]||0) + restante(s));
+  const mx = Math.max(1, ...Object.values(g));
+  $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1]-a[1]).map(([k,v]) => '<div class="bar"><span>' + esc(k) + '</span><i style="width:' + (v/mx*100).toFixed(1) + '%"></i><span>' + (v/1000).toLocaleString("es-AR",{maximumFractionDigits:1}) + ' t</span></div>').join("");
+  const q = $("q").value.trim().toLowerCase(), fe = $("fEst").value;
+  const rows = all.filter(s => (!fe || (s.estado||"activo") === fe) && (!q || [s.codigo,s.grano,s.lote,s.embolsador].join(" ").toLowerCase().includes(q)))
+    .sort((a,b) => (b.fechaEmbolsado||"").localeCompare(a.fechaEmbolsado||""));
+  $("list").innerHTML = !loaded ? '<p class="mut">Cargando…</p>' : rows.length ? rows.map(s => {
+    const r = restante(s);
+    return '<a class="item" href="#' + esc(s.codigo) + '"><span class="tag' + (s.estado === "baja" ? " baja" : "") + '">' + esc(s.grano) + '</span><div><div class="code">' + esc(s.codigo) + '</div><div class="mut">' + esc(s.lote || "Sin lote") + ' · ' + fmtDate(s.fechaEmbolsado) + '</div></div><div style="text-align:right"><b>' + (s.estado === "baja" ? "Baja" : fmtKg(r)) + '</b><div class="mut">de ' + fmtKg(s.kgInicial) + '</div></div></a>';
+  }).join("") : '<p class="mut">' + (all.length ? "No hay silo bolsas con ese filtro." : "Todavía no hay silo bolsas cargados. Empezá con “Nuevo silo bolsa” o escaneando una etiqueta.") + '</p>';
+  $("embolList").innerHTML = [...new Set(all.map(s => s.embolsador).filter(Boolean))].map(n => '<option value="' + esc(n) + '">').join("");
+}
+
+function movHtml(m, withSilo){
+  const det = m.tipo === "alimentacion" ? esc(m.destino) + (m.destinoDetalle ? " · " + esc(m.destinoDetalle) : "")
+    : m.tipo === "venta" ? esc(m.comprador || "Comprador sin dato") + (m.cartaPorte ? " · CP " + esc(m.cartaPorte) : "") + (m.precio ? " · " + esc(m.precio) : "")
+    : esc(m.motivo) + (m.kg ? " · diferencia " + fmtKg(m.kg) : "");
+  return '<div class="' + (m.tipo === "baja" ? "b" : "") + '"><div class="row" style="justify-content:space-between"><b>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</b><span class="mut">' + fmtDate(m.fecha) + '</span></div>'
+    + '<div>' + det + (m.cierra && m.tipo !== "baja" ? " · <b>cierra la bolsa</b>" : "") + '</div>'
+    + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(m.siloId) + '</a></div>' : "")
+    + (m.obs ? '<div class="mut">' + esc(m.obs) + '</div>' : "")
+    + (m.usuario ? '<div class="mut">Cargó: ' + esc(m.usuario) + '</div>' : "") + '</div>';
+}
+
+function renderSilo(){
+  const el = $("v-silo"); if (!current) return;
+  const s = silos.get(current);
+  if (!s) {
+    const valid = normCode(current).ok;
+    el.innerHTML = !loaded ? '<p class="mut">Cargando ' + esc(current) + '…</p>' : valid
+      ? '<div class="hero"><span class="tag" style="background:var(--wheat);color:var(--wheatInk);justify-self:start">Etiqueta sin usar</span><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(current) + '</div><p style="margin:0;opacity:.9">Este código todavía no tiene un silo bolsa asignado. Cargá los datos para asociarlo.</p><div class="acts"><button class="pri" id="bClaim" type="button">Dar de alta con este código</button><a class="btn sec" href="#inicio">Volver</a></div></div>'
+      : '<div class="card"><h2>No encontramos ' + esc(current) + '</h2><p class="mut">Revisá el código.</p><a class="btn ghost" href="#inicio">Volver</a></div>';
+    $("bClaim")?.addEventListener("click", () => { presetCode = current; location.hash = "nuevo"; });
+    return;
+  }
+  const r = restante(s), pct = s.kgInicial ? r / s.kgInicial * 100 : 0, list = movsOf(s.codigo), baja = s.estado === "baja", c = s.calidad || {};
+  el.innerHTML = '<div class="hero"><div class="row" style="justify-content:space-between"><span class="tag' + (baja ? " baja" : "") + '" style="' + (baja ? "" : "background:var(--wheat);color:var(--wheatInk)") + '">' + (baja ? "Dado de baja" : "Activo") + '</span><a href="#inicio" class="btn sec" style="min-height:40px">← Inicio</a></div>'
+    + '<div><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(s.codigo) + '</div><div style="opacity:.85">' + esc(s.grano) + ' · ' + esc(s.lote || "Sin lote") + '</div></div>'
+    + '<div><div class="big" style="color:var(--wheat)">' + fmtKg(r) + '</div><div style="opacity:.85">quedan de ' + fmtKg(s.kgInicial) + ' embolsados</div><div class="meter" style="margin-top:8px;background:rgba(255,255,255,.2)"><i style="width:' + pct.toFixed(1) + '%;background:var(--wheat)"></i></div></div>'
+    + (baja ? '' : '<div class="acts"><button class="pri" data-mov="alimentacion" type="button">Extraer para alimentación</button><button class="sec" data-mov="venta" type="button">Registrar venta</button><button class="sec" data-mov="baja" type="button">Dar de baja</button></div>')
+    + '</div>'
+    + '<div class="card"><h3>Datos del embolsado</h3><div class="kv" style="margin-top:10px">'
+    + '<div><span>Fecha de embolsado</span><b>' + fmtDate(s.fechaEmbolsado) + '</b></div>'
+    + '<div><span>Embolsó</span><b>' + esc(s.embolsador || "–") + '</b></div>'
+    + '<div><span>Ubicación</span><b>' + (typeof s.lat === "number" ? '<a href="' + mapsUrl(s) + '" target="_blank" rel="noopener">Ver en mapa / cómo llegar</a><div class="mut">' + s.lat.toFixed(5) + ', ' + s.lng.toFixed(5) + '</div>' : "Sin coordenadas") + '</b></div>'
+    + '<div><span>Largo</span><b>' + (s.largo ? esc(s.largo) + " m" : "–") + '</b></div>'
+    + '</div><h3 style="margin-top:16px">Calidad</h3><div class="kv" style="margin-top:10px">'
+    + '<div><span>Humedad</span><b>' + (c.humedad != null ? esc(c.humedad) + " %" : "–") + '</b></div>'
+    + '<div><span>Grado</span><b>' + esc(c.grado || "–") + '</b></div>'
+    + '<div><span>Proteína</span><b>' + (c.proteina != null ? esc(c.proteina) + " %" : "–") + '</b></div>'
+    + '<div><span>Daño / extraños</span><b>' + (c.dano != null ? esc(c.dano) + " %" : "–") + '</b></div>'
+    + '</div>' + (c.obs ? '<p>' + esc(c.obs) + '</p>' : "")
+    + '<p class="mut">Registrado' + (s.creadoPor ? " por " + esc(s.creadoPor) : "") + (s.creadoEn ? " el " + new Date(s.creadoEn).toLocaleDateString("es-AR") : "") + (baja && s.fechaBaja ? ' · baja el ' + fmtDate(s.fechaBaja) + ' (' + esc(s.motivoBaja || "") + ')' : "") + '</p>'
+    + '<button class="ghost" id="bEdit" type="button">Corregir datos</button></div>'
+    + '<div class="card"><h3>Movimientos</h3><div class="hist">' + (list.length ? list.map(m => movHtml(m)).join("") : '<p class="mut">Sin movimientos todavía.</p>') + '</div></div>'
+    + '<div class="card"><h3>Etiqueta</h3>' + labelHtml(s.codigo, s.grano + " · " + fmtDate(s.fechaEmbolsado))
+    + '<div class="row" style="justify-content:center;margin-top:12px"><button class="pri" id="bLabel" type="button">Guardar / compartir etiqueta</button></div><div id="labelOut"></div></div>';
+  el.querySelectorAll("[data-mov]").forEach(b => b.addEventListener("click", () => openMov(b.dataset.mov)));
+  $("bEdit").addEventListener("click", () => startEdit(s));
+  $("bLabel").addEventListener("click", () => saveLabel(s.codigo, s.grano + " · embolsado " + fmtDate(s.fechaEmbolsado)));
+}
+
+async function saveLabel(code, sub){
+  const cv = labelCanvas(code, sub), blob = await new Promise(r => cv.toBlob(r, "image/png")), name = "etiqueta-" + code + ".png";
+  const file = new File([blob], name, {type:"image/png"});
+  if (navigator.canShare?.({files:[file]})) { try { await navigator.share({files:[file], title:name}); return; } catch (e) { if (e.name === "AbortError") return; } }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function renderHist(){
+  const t = $("fTipo").value, list = movs.filter(m => !t || m.tipo === t).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0)-(a.creadoEn||0));
+  $("histSum").textContent = list.length + " movimientos · " + fmtKg(list.filter(m => m.tipo !== "baja").reduce((a,m) => a + (m.kg||0), 0)) + " egresados";
+  $("histAll").innerHTML = list.length ? list.map(m => movHtml(m, true)).join("") : '<p class="mut">Sin movimientos.</p>';
+}
+$("fTipo").addEventListener("change", renderHist);
+$("q").addEventListener("input", renderHome);
+$("fEst").addEventListener("change", renderHome);
+function renderAll(){ renderHome(); if (!$("v-silo").classList.contains("hide")) renderSilo(); if (!$("v-historial").classList.contains("hide")) renderHist(); }
+
+/* ---------- etiquetas en blanco ---------- */
+function genLabels(){
+  const n = +$("labN").value, codes = new Set(); while (codes.size < n) codes.add(newCode());
+  $("sheet").innerHTML = [...codes].map(c => labelHtml(c, "Escanear para cargar datos")).join("");
+}
+$("bGenLab").addEventListener("click", genLabels);
+$("bPrint").addEventListener("click", () => window.print());
+
+/* ---------- alta / corrección ---------- */
+function resetForm(){
+  $("fSilo").reset(); $("fecha").value = today(); $("fErr").classList.add("hide"); $("coordHint").textContent = HINT;
+  $("formTitle").textContent = presetCode ? "Alta de " + presetCode : "Nuevo silo bolsa";
+  $("formSub").textContent = presetCode ? "Este código queda asociado al silo bolsa." : "Al guardar se genera el código único, el QR y la etiqueta.";
+  $("bSave").textContent = presetCode ? "Guardar silo bolsa" : "Guardar y generar QR";
+}
+function startEdit(s){
+  editing = s.codigo; location.hash = "nuevo";
+  const c = s.calidad || {};
+  $("formTitle").textContent = "Corregir " + s.codigo; $("formSub").textContent = ""; $("bSave").textContent = "Guardar cambios";
+  $("coords").value = typeof s.lat === "number" ? s.lat + ", " + s.lng : ""; $("lote").value = s.lote || ""; $("grano").value = s.grano || "";
+  $("kg").value = s.kgInicial || ""; $("largo").value = s.largo || ""; $("hum").value = c.humedad ?? ""; $("grado").value = c.grado || "";
+  $("prot").value = c.proteina ?? ""; $("dano").value = c.dano ?? ""; $("obsCal").value = c.obs || ""; $("fecha").value = s.fechaEmbolsado || ""; $("embol").value = s.embolsador || "";
+  showCoordHint();
+}
+const numOrNull = v => v === "" ? null : +v;
+function commit(batch, onErr){ batch.commit().catch(e => { console.error(e); onErr?.(e); showConn((e?.code === "permission-denied" ? "No tenés permiso para guardar. " : "Un cambio no se pudo guardar. ") + "Revisá y volvé a cargarlo.", true); }); }
+$("fSilo").addEventListener("submit", e => {
+  e.preventDefault();
+  const err = msg => { $("fErr").textContent = msg; $("fErr").classList.remove("hide"); };
+  const p = parseCoords($("coords").value), kg = +$("kg").value;
+  if (!p) return err("Falta la ubicación del silo bolsa. Tocá “Tomar mi ubicación”.");
+  if (!$("grano").value) return err("Elegí el tipo de grano.");
+  if (!(kg > 0)) return err("Indicá los kilos embolsados.");
+  if (!$("fecha").value) return err("Indicá la fecha de embolsado.");
+  if (!$("embol").value.trim()) return err("Indicá quién realizó el embolsado.");
+  const data = {lat:p.lat, lng:p.lng, lote:$("lote").value.trim(), grano:$("grano").value, kgInicial:kg, largo:numOrNull($("largo").value),
+    calidad:{humedad:numOrNull($("hum").value), grado:$("grado").value, proteina:numOrNull($("prot").value), dano:numOrNull($("dano").value), obs:$("obsCal").value.trim()},
+    fechaEmbolsado:$("fecha").value, embolsador:$("embol").value.trim()};
+  const b = writeBatch(fs); let code;
+  if (editing) { code = editing; b.update(doc(fs, "silos", code), {...data, editadoPor:me, editadoEn:Date.now()}); }
+  else {
+    code = presetCode || newCode();
+    if (silos.has(code)) return err("Ese código ya está asignado a otro silo bolsa.");
+    b.set(doc(fs, "silos", code), {...data, codigo:code, estado:"activo", creadoPor:me, creadoEn:Date.now()});
+  }
+  commit(b);
+  editing = null; presetCode = null; $("fSilo").reset(); location.hash = code;
+});
+
+/* ---------- movimientos ---------- */
+function setMovTipo(t){
+  movTipo = t;
+  $("movSeg").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  $("mAli").classList.toggle("hide", t !== "alimentacion"); $("mVen").classList.toggle("hide", t !== "venta"); $("mBaj").classList.toggle("hide", t !== "baja");
+  $("mCloseRow").classList.toggle("hide", t === "baja"); $("mKg").closest("label").classList.toggle("hide", t === "baja");
+}
+$("movSeg").querySelectorAll("button").forEach(b => b.addEventListener("click", () => setMovTipo(b.dataset.t)));
+function openMov(t){
+  const s = silos.get(current); if (!s) return;
+  $("fMov").reset(); $("mFecha").value = today(); $("mErr").classList.add("hide");
+  $("movTitle").textContent = s.codigo + " · quedan " + fmtKg(restante(s));
+  setMovTipo(t); $("dMov").showModal();
+}
+$("mCancel").addEventListener("click", () => $("dMov").close());
+$("mKg").addEventListener("input", () => { const s = silos.get(current); if (s && +$("mKg").value >= restante(s)) $("mClose").checked = true; });
+$("fMov").addEventListener("submit", e => {
+  e.preventDefault();
+  const s = silos.get(current), err = msg => { $("mErr").textContent = msg; $("mErr").classList.remove("hide"); };
+  if (!s) return;
+  const r = restante(s), t = movTipo, kg = t === "baja" ? r : +$("mKg").value;
+  if (t !== "baja" && !(kg > 0)) return err("Indicá los kilos.");
+  if (t !== "baja" && kg > r) return err("No pueden salir más kilos de los que quedan (" + fmtKg(r) + ").");
+  if (!$("mFecha").value) return err("Indicá la fecha.");
+  const cierra = t === "baja" || $("mClose").checked || kg >= r, now = Date.now();
+  const m = {siloId:s.codigo, tipo:t, kg, fecha:$("mFecha").value, obs:$("mObs").value.trim(), cierra, usuario:me, creadoEn:now};
+  if (t === "alimentacion") { m.destino = $("mDest").value; m.destinoDetalle = $("mDestTxt").value.trim(); }
+  if (t === "venta") { m.comprador = $("mComp").value.trim(); m.cartaPorte = $("mCP").value.trim(); m.precio = $("mPrecio").value.trim(); }
+  if (t === "baja") m.motivo = $("mMotivo").value;
+  const b = writeBatch(fs);
+  b.set(doc(collection(fs, "movimientos")), m);
+  if (cierra) {
+    const rest = Math.max(0, r - (t === "baja" ? 0 : kg));
+    if (t !== "baja" && rest > 0) b.set(doc(collection(fs, "movimientos")), {siloId:s.codigo, tipo:"baja", kg:rest, fecha:m.fecha, motivo:"Diferencia al cierre", cierra:true, usuario:me, creadoEn:now+1});
+    b.update(doc(fs, "silos", s.codigo), {estado:"baja", fechaBaja:m.fecha, motivoBaja: t === "baja" ? m.motivo : (t === "venta" ? "Vendido" : "Consumido en " + m.destino)});
+  }
+  commit(b);
+  $("dMov").close();
+});
+
+/* ---------- escaneo ---------- */
+let stream = null, scanTimer = null;
+function handleScan(text){
+  const r = normCode(text);
+  if (r.ok) { stopScan(); $("dScan").close(); location.hash = r.code; return true; }
+  return false;
+}
+function stopScan(){ clearTimeout(scanTimer); stream?.getTracks().forEach(t => t.stop()); stream = null; }
+$("bScan").addEventListener("click", async () => {
+  $("scanErr").classList.add("hide"); $("dScan").showModal();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1280}}, audio:false});
+    const v = $("vid"); v.srcObject = stream; await v.play();
+    const cv = document.createElement("canvas"), x = cv.getContext("2d", {willReadFrequently:true});
+    const tick = () => {
+      if (!stream) return;
+      if (v.videoWidth) {
+        const k = Math.min(1, 720 / Math.max(v.videoWidth, v.videoHeight));
+        cv.width = v.videoWidth * k; cv.height = v.videoHeight * k; x.drawImage(v, 0, 0, cv.width, cv.height);
+        const d = x.getImageData(0, 0, cv.width, cv.height), res = jsQR(d.data, d.width, d.height, {inversionAttempts:"dontInvert"});
+        if (res && !handleScan(res.data)) { $("scanErr").textContent = "Ese QR no es de un silo bolsa."; $("scanErr").classList.remove("hide"); }
+      }
+      scanTimer = setTimeout(tick, 150);
+    };
+    tick();
+  } catch {
+    $("scanErr").textContent = "No se pudo abrir la cámara. Dale permiso a la cámara o usá “Usar una foto”."; $("scanErr").classList.remove("hide");
+  }
+});
+$("scanClose").addEventListener("click", () => { stopScan(); $("dScan").close(); });
+$("dScan").addEventListener("close", stopScan);
+$("scanFile").addEventListener("change", async () => {
+  const f = $("scanFile").files[0]; if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f); let found = null;
+    for (const max of [1200, 800, 1800]) {
+      const k = Math.min(1, max / Math.max(bmp.width, bmp.height)), cv = document.createElement("canvas");
+      cv.width = Math.round(bmp.width*k); cv.height = Math.round(bmp.height*k);
+      const x = cv.getContext("2d"); x.drawImage(bmp, 0, 0, cv.width, cv.height);
+      const d = x.getImageData(0,0,cv.width,cv.height), res = jsQR(d.data, d.width, d.height, {inversionAttempts:"attemptBoth"});
+      if (res) { found = res.data; break; }
+    }
+    if (!found || !handleScan(found)) { $("scanErr").textContent = found ? "Ese QR no es de un silo bolsa." : "No se encontró un QR en la foto. Acercate y evitá reflejos."; $("scanErr").classList.remove("hide"); }
+  } catch { $("scanErr").textContent = "No se pudo leer la imagen."; $("scanErr").classList.remove("hide"); }
+  $("scanFile").value = "";
+});
+$("bCode").addEventListener("click", () => { $("codeIn").value = ""; $("codeErr").classList.add("hide"); $("dCode").showModal(); });
+$("codeCancel").addEventListener("click", () => $("dCode").close());
+$("fCode").addEventListener("submit", e => {
+  e.preventDefault(); const r = normCode($("codeIn").value);
+  if (r.ok) { $("dCode").close(); location.hash = r.code; } else { $("codeErr").textContent = r.msg; $("codeErr").classList.remove("hide"); }
+});
+
+/* ---------- estado de conexión ---------- */
+function showConn(msg, isErr){ const c = $("conn"); if (!msg) { c.className = "note hide"; return; } c.className = "note" + (isErr ? " err" : ""); c.textContent = msg; }
+function showSync(){ $("sync").textContent = offline ? "Sin señal · se guarda en el teléfono" : (pend.s || pend.m) ? "Sincronizando…" : "Sincronizado"; }
+addEventListener("online", () => { offline = false; showSync(); });
+addEventListener("offline", () => { offline = true; showSync(); });
+
+/* ---------- arranque ---------- */
+route();
+if (!firebaseConfig?.apiKey) {
+  showConn("Falta configurar la base de datos (config.js). La app se puede recorrer pero no guarda datos.", true);
+} else {
+  const app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  fs = initializeFirestore(app, {localCache: persistentLocalCache({tabManager: persistentMultipleTabManager()})});
+  let unsub = [];
+  onAuthStateChanged(auth, u => {
+    unsub.forEach(f => f()); unsub = [];
+    if (!u) { me = null; $("login").classList.remove("hide"); $("who").textContent = ""; return; }
+    me = u.email; $("login").classList.add("hide"); $("who").textContent = u.email;
+    const tm = setTimeout(() => { if (!loaded) showConn("Sin conexión: se muestran los datos guardados en el teléfono. Lo que cargues se sube solo al volver la señal."); }, 10000);
+    unsub.push(onSnapshot(collection(fs, "silos"), {includeMetadataChanges:true}, snap => {
+      silos = new Map(snap.docs.map(d => [d.id, {...d.data(), codigo:d.id}]));
+      pend.s = snap.metadata.hasPendingWrites;
+      if (!snap.metadata.fromCache || snap.size) { loaded = true; }
+      if (!snap.metadata.fromCache) { clearTimeout(tm); showConn(""); }
+      showSync(); renderAll();
+    }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos." : "Error de conexión con la base de datos.", true)));
+    unsub.push(onSnapshot(collection(fs, "movimientos"), {includeMetadataChanges:true}, snap => {
+      movs = snap.docs.map(d => ({id:d.id, ...d.data()}));
+      pend.m = snap.metadata.hasPendingWrites; showSync(); renderAll();
+    }, () => {}));
+  });
+  $("fLogin").addEventListener("submit", async e => {
+    e.preventDefault(); $("lErr").classList.add("hide"); $("lBtn").disabled = true;
+    try { await signInWithEmailAndPassword(auth, $("lEmail").value.trim(), $("lPass").value); }
+    catch (x) { $("lErr").textContent = /network/.test(x.code) ? "Sin conexión. La primera vez hay que entrar con señal." : "Email o contraseña incorrectos."; $("lErr").classList.remove("hide"); }
+    finally { $("lBtn").disabled = false; }
+  });
+  $("lReset").addEventListener("click", async () => {
+    const em = $("lEmail").value.trim(); if (!em) { $("lErr").textContent = "Escribí tu email arriba y volvé a tocar."; $("lErr").classList.remove("hide"); return; }
+    try { await sendPasswordResetEmail(auth, em); $("lErr").className = "note okn"; $("lErr").textContent = "Te mandamos un email para cambiar la contraseña."; } catch { $("lErr").className = "note err"; $("lErr").textContent = "No se pudo enviar el email."; }
+  });
+  $("bLogout").addEventListener("click", () => signOut(auth));
+}
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
