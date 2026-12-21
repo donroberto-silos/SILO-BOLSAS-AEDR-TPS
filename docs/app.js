@@ -14,14 +14,11 @@ const TIPOS = {alimentacion:"Alimentación", venta:"Venta", baja:"Baja"};
 const APP_URL = location.origin + location.pathname.replace(/index\.html$/, "");
 
 let fs = null, auth = null, me = null;
-let silos = new Map(), movs = [], lotes = [], loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
+let silos = new Map(), movs = [], lotes = [], lotesLoaded = false, loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
 let current = null, movTipo = "alimentacion", editing = null, presetCode = null, corrigiendo = null, campTouched = false;
 
 /* ---------- códigos ---------- */
 function checkChar(b){ let s = 0; for (let i = 0; i < b.length; i++) s += ALPH.indexOf(b[i]) * (i + 2); return ALPH[s % 32]; }
-function newCode(){
-  for (;;) { const a = new Uint8Array(5); crypto.getRandomValues(a); const b = [...a].map((x, i) => i ? ALPH[x % 32] : ALPH[1 + x % 31]).join(""); const c = "SB-" + b + "-" + checkChar(b); if (!silos.has(c)) return c; }
-}
 // Códigos de etiquetas preimpresas: numeración correlativa (empiezan con 0), nunca se repiten.
 function seqCode(n){ let b = ""; for (let i = 0; i < 5; i++) { b = ALPH[n % 32] + b; n = Math.floor(n / 32); } return "SB-" + b + "-" + checkChar(b); }
 function seqNum(code){ const b = code.slice(3, 8); let n = 0; for (const ch of b) n = n * 32 + ALPH.indexOf(ch); return b[0] === "0" ? n : null; }
@@ -39,26 +36,6 @@ function normCode(raw){
 /* ---------- QR y etiquetas ---------- */
 const qrPayload = code => APP_URL + "#" + code;
 function qrMatrix(text){ const q = qrcode(0, "H"); q.addData(text); q.make(); return {n:q.getModuleCount(), dark:(r,c) => q.isDark(r,c)}; }
-function qrSvg(text){
-  const {n, dark} = qrMatrix(text), m = 4; let d = "";
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (dark(r,c)) d += "M" + (c+m) + " " + (r+m) + "h1v1h-1z";
-  return '<svg viewBox="0 0 ' + (n+2*m) + " " + (n+2*m) + '" shape-rendering="crispEdges" role="img" aria-label="Código QR"><rect width="100%" height="100%" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
-}
-function labelHtml(code, sub){
-  return '<div class="label"><div style="font:600 15px Outfit,sans-serif">Antiguas Estancias Don Roberto</div>' + qrSvg(qrPayload(code)) + '<div class="code">' + esc(code) + '</div><div style="font-size:13px">' + esc(sub) + '</div></div>';
-}
-function labelCanvas(code, sub){
-  const {n, dark} = qrMatrix(qrPayload(code)), W = 1000, pad = 60, sz = W - 2*pad, cell = sz / (n + 8);
-  const cv = document.createElement("canvas"); cv.width = W; cv.height = W + 330; const x = cv.getContext("2d");
-  x.fillStyle = "#fff"; x.fillRect(0,0,cv.width,cv.height); x.fillStyle = "#000";
-  x.fillRect(0,0,W,16); x.fillRect(0,cv.height-16,W,16); x.fillRect(0,0,16,cv.height); x.fillRect(W-16,0,16,cv.height);
-  x.textAlign = "center"; x.font = "600 44px Outfit, Inter, sans-serif"; x.fillText("Antiguas Estancias Don Roberto", W/2, 90);
-  const oy = 110;
-  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (dark(r,c)) x.fillRect(Math.floor(pad + (c+4)*cell), Math.floor(oy + (r+4)*cell), Math.ceil(cell), Math.ceil(cell));
-  x.font = "700 110px ui-monospace, Menlo, monospace"; x.fillText(code, W/2, oy + sz + 110);
-  x.font = "500 44px Inter, sans-serif"; x.fillText(sub, W/2, oy + sz + 180);
-  return cv;
-}
 
 /* ---------- coordenadas ---------- */
 function parseCoords(t){
@@ -105,7 +82,8 @@ function route(){
   let v = "inicio";
   if (/^SB-?/i.test(h)) v = "silo"; else if (VIEWS.includes(h)) v = h;
   VIEWS.forEach(x => $("v-" + x).classList.toggle("hide", x !== v));
-  ["inicio","nuevo","historial","etiquetas","ayuda"].forEach(x => $("n-" + x).classList.toggle("on", x === v));
+  ["inicio","historial","etiquetas","ayuda"].forEach(x => $("n-" + x).classList.toggle("on", x === v));
+  if (v === "nuevo" && !editing && !presetCode) { location.replace("#inicio"); return; }
   if (v !== "nuevo") { editing = null; presetCode = null; }
   if (v === "silo") { const r = normCode(h); current = r.ok ? r.code : h.toUpperCase(); renderSilo(); }
   if (v === "nuevo" && !editing) resetForm();
@@ -159,10 +137,10 @@ function renderSilo(){
   const el = $("v-silo"); if (!current) return;
   const s = silos.get(current);
   if (!s) {
-    const valid = normCode(current).ok;
-    el.innerHTML = !loaded ? '<p class="mut">Cargando ' + esc(current) + '…</p>' : valid
+    const n = normCode(current).ok ? seqNum(current) : null, valid = n != null && lotes.some(l => n >= l.desde && n < l.desde + l.cantidad);
+    el.innerHTML = !loaded || !lotesLoaded ? '<p class="mut">Cargando ' + esc(current) + '…</p>' : valid
       ? '<div class="hero"><span class="tag" style="background:var(--wheat);color:var(--wheatInk);justify-self:start">Etiqueta sin usar</span><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(current) + '</div><p style="margin:0;opacity:.9">Este código todavía no tiene un silo bolsa asignado. Cargá los datos para asociarlo.</p><div class="acts"><button class="pri" id="bClaim" type="button">Dar de alta con este código</button><a class="btn sec" href="#inicio">Volver</a></div></div>'
-      : '<div class="card"><h2>No encontramos ' + esc(current) + '</h2><p class="mut">Revisá el código.</p><a class="btn ghost" href="#inicio">Volver</a></div>';
+      : '<div class="card"><h2>No encontramos ' + esc(current) + '</h2><p class="mut">' + (normCode(current).ok ? "Ese código no corresponde a ninguna etiqueta impresa desde la app. Revisá que esté bien escrito." : "Revisá el código.") + '</p><a class="btn ghost" href="#inicio">Volver</a></div>';
     $("bClaim")?.addEventListener("click", () => { presetCode = current; location.hash = "nuevo"; });
     return;
   }
@@ -187,21 +165,11 @@ function renderSilo(){
     + '<p class="mut">Registrado' + (s.creadoPor ? " por " + esc(s.creadoPor) : "") + (s.creadoEn ? " el " + new Date(s.creadoEn).toLocaleDateString("es-AR") : "") + (baja && s.fechaBaja ? ' · baja el ' + fmtDate(s.fechaBaja) + ' (' + esc(s.motivoBaja || "") + ')' : "") + '</p>'
     + '<button class="ghost" id="bEdit" type="button">Corregir datos</button></div>'
     + '<div class="card"><h3>Movimientos</h3><div class="hist">' + (list.length ? list.map(m => movHtml(m)).join("") : '<p class="mut">Sin movimientos todavía.</p>') + '</div></div>'
-    + '<div class="card"><h3>Etiqueta</h3>' + labelHtml(s.codigo, s.grano + " · " + fmtDate(s.fechaEmbolsado))
-    + '<div class="row" style="justify-content:center;margin-top:12px"><button class="pri" id="bLabel" type="button">Guardar / compartir etiqueta</button></div><div id="labelOut"></div></div>';
   el.querySelectorAll("[data-mov]").forEach(b => b.addEventListener("click", () => openMov(b.dataset.mov)));
   el.querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => openMov(null, movs.find(m => m.id === b.dataset.fix))));
   $("bEdit").addEventListener("click", () => startEdit(s));
-  $("bLabel").addEventListener("click", () => saveLabel(s.codigo, s.grano + " · embolsado " + fmtDate(s.fechaEmbolsado)));
 }
 
-async function saveLabel(code, sub){
-  const cv = labelCanvas(code, sub), blob = await new Promise(r => cv.toBlob(r, "image/png")), name = "etiqueta-" + code + ".png";
-  const file = new File([blob], name, {type:"image/png"});
-  if (navigator.canShare?.({files:[file]})) { try { await navigator.share({files:[file], title:name}); return; } catch (e) { if (e.name === "AbortError") return; } }
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-}
 
 function renderHist(){
   const t = $("fTipo").value, list = movs.filter(m => !t || m.tipo === t).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0)-(a.creadoEn||0));
@@ -300,9 +268,9 @@ $("bGenLab").addEventListener("click", async () => {
 function resetForm(){
   $("fSilo").reset(); $("fecha").value = today(); $("fErr").classList.add("hide"); $("coordHint").textContent = HINT;
   campTouched = false; fillCamps(campanaDe(today()));
-  $("formTitle").textContent = presetCode ? "Alta de " + presetCode : "Nuevo silo bolsa";
-  $("formSub").textContent = presetCode ? "Este código queda asociado al silo bolsa." : "Al guardar se genera el código único, el QR y la etiqueta.";
-  $("bSave").textContent = presetCode ? "Guardar silo bolsa" : "Guardar y generar QR";
+  $("formTitle").textContent = "Alta de " + presetCode;
+  $("formSub").textContent = "La etiqueta " + presetCode + " queda asociada a este silo bolsa.";
+  $("bSave").textContent = "Guardar silo bolsa";
 }
 function startEdit(s){
   editing = s.codigo; location.hash = "nuevo";
@@ -337,7 +305,8 @@ $("fSilo").addEventListener("submit", e => {
   const b = writeBatch(fs); let code;
   if (editing) { code = editing; b.update(doc(fs, "silos", code), {...data, editadoPor:me, editadoEn:Date.now()}); }
   else {
-    code = presetCode || newCode();
+    code = presetCode;
+    if (!code) return err("Para dar de alta un silo bolsa escaneá su etiqueta.");
     if (silos.has(code)) return err("Ese código ya está asignado a otro silo bolsa.");
     b.set(doc(fs, "silos", code), {...data, codigo:code, estado:"activo", creadoPor:me, creadoEn:Date.now()});
   }
@@ -496,7 +465,7 @@ if (!firebaseConfig?.apiKey) {
       if (!snap.metadata.fromCache) { clearTimeout(tm); showConn(""); }
       showSync(); renderAll();
     }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos." : "Error de conexión con la base de datos.", true)));
-    unsub.push(onSnapshot(collection(fs, "lotes"), snap => { lotes = snap.docs.map(d => d.data()); renderLotes(); }, () => {}));
+    unsub.push(onSnapshot(collection(fs, "lotes"), snap => { lotes = snap.docs.map(d => d.data()); lotesLoaded = true; renderLotes(); if (!$("v-silo").classList.contains("hide")) renderSilo(); }, () => {}));
     unsub.push(onSnapshot(collection(fs, "movimientos"), {includeMetadataChanges:true}, snap => {
       movs = snap.docs.map(d => { const m = {id:d.id, ...d.data()}; if (m.motivo === "Diferencia al cierre") m.auto = true; return m; });
       pend.m = snap.metadata.hasPendingWrites; showSync(); renderAll();
@@ -515,4 +484,9 @@ if (!firebaseConfig?.apiKey) {
   $("bLogout").addEventListener("click", () => signOut(auth));
 }
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  // Cuando se publica una versión nueva, la app se recarga sola una vez.
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) location.reload(); });
+  navigator.serviceWorker.register("sw.js").then(reg => { reg.update(); document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update(); }); }).catch(() => {});
+}
