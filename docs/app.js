@@ -1,7 +1,7 @@
 import { firebaseConfig } from "./config.js";
 import {
   initializeApp, getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail,
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, writeBatch
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, writeBatch, runTransaction
 } from "./vendor/firebase.js";
 
 const ALPH = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -14,14 +14,17 @@ const TIPOS = {alimentacion:"Alimentación", venta:"Venta", baja:"Baja"};
 const APP_URL = location.origin + location.pathname.replace(/index\.html$/, "");
 
 let fs = null, auth = null, me = null;
-let silos = new Map(), movs = [], loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
-let current = null, movTipo = "alimentacion", editing = null, presetCode = null;
+let silos = new Map(), movs = [], lotes = [], loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
+let current = null, movTipo = "alimentacion", editing = null, presetCode = null, corrigiendo = null, campTouched = false;
 
 /* ---------- códigos ---------- */
 function checkChar(b){ let s = 0; for (let i = 0; i < b.length; i++) s += ALPH.indexOf(b[i]) * (i + 2); return ALPH[s % 32]; }
 function newCode(){
-  for (;;) { const a = new Uint8Array(5); crypto.getRandomValues(a); const b = [...a].map(x => ALPH[x % 32]).join(""); const c = "SB-" + b + "-" + checkChar(b); if (!silos.has(c)) return c; }
+  for (;;) { const a = new Uint8Array(5); crypto.getRandomValues(a); const b = [...a].map((x, i) => i ? ALPH[x % 32] : ALPH[1 + x % 31]).join(""); const c = "SB-" + b + "-" + checkChar(b); if (!silos.has(c)) return c; }
 }
+// Códigos de etiquetas preimpresas: numeración correlativa (empiezan con 0), nunca se repiten.
+function seqCode(n){ let b = ""; for (let i = 0; i < 5; i++) { b = ALPH[n % 32] + b; n = Math.floor(n / 32); } return "SB-" + b + "-" + checkChar(b); }
+function seqNum(code){ const b = code.slice(3, 8); let n = 0; for (const ch of b) n = n * 32 + ALPH.indexOf(ch); return b[0] === "0" ? n : null; }
 function normCode(raw){
   const t = String(raw || "").toUpperCase();
   const m = t.match(/SB-?\s*([0-9A-Z]{5})-?\s*([0-9A-Z])/);
@@ -89,8 +92,11 @@ $("bGps").addEventListener("click", () => {
 });
 
 /* ---------- derivados ---------- */
+function campanaDe(f){ if (!f) return ""; const y = +f.slice(0,4), mo = +f.slice(5,7), st = mo >= 7 ? y : y - 1; return st + "/" + String((st + 1) % 100).padStart(2, "0"); }
+const campOf = s => s.campana || campanaDe(s.fechaEmbolsado);
+const vivos = list => list.filter(m => !m.anulado);
 function movsOf(id){ return movs.filter(m => m.siloId === id).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0) - (a.creadoEn||0)); }
-function restante(s){ return Math.max(0, (s.kgInicial||0) - movsOf(s.codigo).reduce((t,m) => t + (m.tipo === "baja" ? 0 : (m.kg||0)), 0)); }
+function restante(s){ if (s.estado === "baja") return 0; return Math.max(0, (s.kgInicial||0) - vivos(movsOf(s.codigo)).reduce((t,m) => t + (m.tipo === "baja" ? 0 : (m.kg||0)), 0)); }
 
 /* ---------- vistas ---------- */
 const VIEWS = ["inicio","nuevo","silo","historial","etiquetas","ayuda"];
@@ -104,30 +110,40 @@ function route(){
   if (v === "silo") { const r = normCode(h); current = r.ok ? r.code : h.toUpperCase(); renderSilo(); }
   if (v === "nuevo" && !editing) resetForm();
   if (v === "historial") renderHist();
-  if (v === "etiquetas" && !$("sheet").children.length) genLabels();
+  if (v === "etiquetas") renderLotes();
   window.scrollTo(0,0);
 }
 addEventListener("hashchange", route);
 
 function renderHome(){
-  const all = [...silos.values()], act = all.filter(s => s.estado !== "baja");
-  $("sAct").textContent = loaded ? act.length : "–";
-  $("sBaja").textContent = loaded ? all.length - act.length : "–";
-  $("sKg").textContent = loaded ? (act.reduce((t,s) => t + restante(s), 0)/1000).toLocaleString("es-AR", {maximumFractionDigits:1}) : "–";
-  const g = {}; act.forEach(s => g[s.grano] = (g[s.grano]||0) + restante(s));
-  const mx = Math.max(1, ...Object.values(g));
-  $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1]-a[1]).map(([k,v]) => '<div class="bar"><span>' + esc(k) + '</span><i style="width:' + (v/mx*100).toFixed(1) + '%"></i><span>' + (v/1000).toLocaleString("es-AR",{maximumFractionDigits:1}) + ' t</span></div>').join("");
+  const all = [...silos.values()];
+  const cur = campanaDe(today()), camps = [...new Set([cur, ...all.map(campOf)].filter(Boolean))].sort().reverse();
+  const sel = $("fCamp"), prev = sel.value || cur;
+  sel.innerHTML = camps.map(c => '<option value="' + esc(c) + '">Campaña ' + esc(c) + '</option>').join("") + '<option value="*">Todas las campañas</option>';
+  sel.value = camps.includes(prev) || prev === "*" ? prev : cur;
+  const camp = sel.value, inC = all.filter(s => camp === "*" || campOf(s) === camp), act = inC.filter(s => s.estado !== "baja");
+  const ids = new Set(inC.map(s => s.codigo)), mv = vivos(movs).filter(m => ids.has(m.siloId));
+  const kgEmb = inC.reduce((t,s) => t + (s.kgInicial||0), 0), kgStock = act.reduce((t,s) => t + restante(s), 0);
+  const sum = tp => mv.filter(m => m.tipo === tp).reduce((t,m) => t + (m.kg||0), 0);
+  const t = n => loaded ? (n/1000).toLocaleString("es-AR", {maximumFractionDigits:1}) + " t" : "–", c = n => loaded ? n.toLocaleString("es-AR") : "–";
+  $("sAlta").textContent = c(inC.length); $("sAct").textContent = c(act.length); $("sBaja").textContent = c(inC.length - act.length);
+  $("sEmb").textContent = t(kgEmb); $("sKg").textContent = t(kgStock); $("sAli").textContent = t(sum("alimentacion")); $("sVen").textContent = t(sum("venta")); $("sDif").textContent = t(sum("baja"));
+  const g = {}; inC.forEach(s => { const x = g[s.grano] ||= {e:0, st:0}; x.e += s.kgInicial||0; if (s.estado !== "baja") x.st += restante(s); });
+  const mx = Math.max(1, ...Object.values(g).map(x => x.e));
+  $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1].e - a[1].e).map(([k,x]) => '<div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span>' + t(x.st) + ' de ' + t(x.e) + '</span></div>').join("") || (loaded ? '<p style="margin:0;opacity:.8">Sin silo bolsas en esta campaña.</p>' : "");
   const q = $("q").value.trim().toLowerCase(), fe = $("fEst").value;
-  const rows = all.filter(s => (!fe || (s.estado||"activo") === fe) && (!q || [s.codigo,s.grano,s.lote,s.embolsador].join(" ").toLowerCase().includes(q)))
+  const rows = inC.filter(s => (!fe || (s.estado||"activo") === fe) && (!q || [s.codigo,s.grano,s.lote,s.embolsador].join(" ").toLowerCase().includes(q)))
     .sort((a,b) => (b.fechaEmbolsado||"").localeCompare(a.fechaEmbolsado||""));
   $("list").innerHTML = !loaded ? '<p class="mut">Cargando…</p>' : rows.length ? rows.map(s => {
     const r = restante(s);
     return '<a class="item" href="#' + esc(s.codigo) + '"><span class="tag' + (s.estado === "baja" ? " baja" : "") + '">' + esc(s.grano) + '</span><div><div class="code">' + esc(s.codigo) + '</div><div class="mut">' + esc(s.lote || "Sin lote") + ' · ' + fmtDate(s.fechaEmbolsado) + '</div></div><div style="text-align:right"><b>' + (s.estado === "baja" ? "Baja" : fmtKg(r)) + '</b><div class="mut">de ' + fmtKg(s.kgInicial) + '</div></div></a>';
-  }).join("") : '<p class="mut">' + (all.length ? "No hay silo bolsas con ese filtro." : "Todavía no hay silo bolsas cargados. Empezá con “Nuevo silo bolsa” o escaneando una etiqueta.") + '</p>';
+  }).join("") : '<p class="mut">' + (all.length ? "No hay silo bolsas con ese filtro." : "Todavía no hay silo bolsas cargados. Escaneá una etiqueta para empezar.") + '</p>';
   $("embolList").innerHTML = [...new Set(all.map(s => s.embolsador).filter(Boolean))].map(n => '<option value="' + esc(n) + '">').join("");
 }
+$("fCamp").addEventListener("change", renderHome);
 
 function movHtml(m, withSilo){
+  if (m.anulado) return '<div class="anul"><div class="row" style="justify-content:space-between"><s>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</s><span class="mut">' + fmtDate(m.fecha) + '</span></div><div class="mut">Anulado' + (m.anuladoPor ? " por " + esc(m.anuladoPor) : "") + (m.motivoAnulacion ? ": " + esc(m.motivoAnulacion) : "") + '</div>' + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(m.siloId) + '</a></div>' : "") + '</div>';
   const det = m.tipo === "alimentacion" ? esc(m.destino) + (m.destinoDetalle ? " · " + esc(m.destinoDetalle) : "")
     : m.tipo === "venta" ? esc(m.comprador || "Comprador sin dato") + (m.cartaPorte ? " · CP " + esc(m.cartaPorte) : "") + (m.precio ? " · " + esc(m.precio) : "")
     : esc(m.motivo) + (m.kg ? " · diferencia " + fmtKg(m.kg) : "");
@@ -135,7 +151,8 @@ function movHtml(m, withSilo){
     + '<div>' + det + (m.cierra && m.tipo !== "baja" ? " · <b>cierra la bolsa</b>" : "") + '</div>'
     + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(m.siloId) + '</a></div>' : "")
     + (m.obs ? '<div class="mut">' + esc(m.obs) + '</div>' : "")
-    + (m.usuario ? '<div class="mut">Cargó: ' + esc(m.usuario) + '</div>' : "") + '</div>';
+    + (m.usuario ? '<div class="mut">Cargó: ' + esc(m.usuario) + (m.reemplazaA ? " · corrección" : "") + '</div>' : "")
+    + (!withSilo && !m.auto ? '<button class="ghost" type="button" data-fix="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;margin-top:6px;font-size:14px">Corregir o anular</button>' : "") + '</div>';
 }
 
 function renderSilo(){
@@ -159,6 +176,7 @@ function renderSilo(){
     + '<div><span>Fecha de embolsado</span><b>' + fmtDate(s.fechaEmbolsado) + '</b></div>'
     + '<div><span>Embolsó</span><b>' + esc(s.embolsador || "–") + '</b></div>'
     + '<div><span>Ubicación</span><b>' + (typeof s.lat === "number" ? '<a href="' + mapsUrl(s) + '" target="_blank" rel="noopener">Ver en mapa / cómo llegar</a><div class="mut">' + s.lat.toFixed(5) + ', ' + s.lng.toFixed(5) + '</div>' : "Sin coordenadas") + '</b></div>'
+    + '<div><span>Campaña</span><b>' + esc(campOf(s) || "–") + '</b></div>'
     + '<div><span>Largo</span><b>' + (s.largo ? esc(s.largo) + " m" : "–") + '</b></div>'
     + '</div><h3 style="margin-top:16px">Calidad</h3><div class="kv" style="margin-top:10px">'
     + '<div><span>Humedad</span><b>' + (c.humedad != null ? esc(c.humedad) + " %" : "–") + '</b></div>'
@@ -172,6 +190,7 @@ function renderSilo(){
     + '<div class="card"><h3>Etiqueta</h3>' + labelHtml(s.codigo, s.grano + " · " + fmtDate(s.fechaEmbolsado))
     + '<div class="row" style="justify-content:center;margin-top:12px"><button class="pri" id="bLabel" type="button">Guardar / compartir etiqueta</button></div><div id="labelOut"></div></div>';
   el.querySelectorAll("[data-mov]").forEach(b => b.addEventListener("click", () => openMov(b.dataset.mov)));
+  el.querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => openMov(null, movs.find(m => m.id === b.dataset.fix))));
   $("bEdit").addEventListener("click", () => startEdit(s));
   $("bLabel").addEventListener("click", () => saveLabel(s.codigo, s.grano + " · embolsado " + fmtDate(s.fechaEmbolsado)));
 }
@@ -186,13 +205,13 @@ async function saveLabel(code, sub){
 
 function renderHist(){
   const t = $("fTipo").value, list = movs.filter(m => !t || m.tipo === t).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0)-(a.creadoEn||0));
-  $("histSum").textContent = list.length + " movimientos · " + fmtKg(list.filter(m => m.tipo !== "baja").reduce((a,m) => a + (m.kg||0), 0)) + " egresados";
+  $("histSum").textContent = vivos(list).length + " movimientos · " + fmtKg(vivos(list).filter(m => m.tipo !== "baja").reduce((a,m) => a + (m.kg||0), 0)) + " egresados";
   $("histAll").innerHTML = list.length ? list.map(m => movHtml(m, true)).join("") : '<p class="mut">Sin movimientos.</p>';
 }
 $("fTipo").addEventListener("change", renderHist);
 $("q").addEventListener("input", renderHome);
 $("fEst").addEventListener("change", renderHome);
-function renderAll(){ renderHome(); if (!$("v-silo").classList.contains("hide")) renderSilo(); if (!$("v-historial").classList.contains("hide")) renderHist(); }
+function renderAll(){ renderHome(); if (!$("v-etiquetas").classList.contains("hide")) renderLotes(); if (!$("v-silo").classList.contains("hide")) renderSilo(); if (!$("v-historial").classList.contains("hide")) renderHist(); }
 
 /* ---------- exportar a planilla ---------- */
 function csv(rows){
@@ -206,29 +225,81 @@ async function saveFile(text, name){
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 $("bExpS").addEventListener("click", () => {
-  const rows = [["Código","Estado","Grano","Kg embolsados","Kg restantes","Fecha embolsado","Embolsó","Lote","Latitud","Longitud","Largo (m)","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"]];
+  const rows = [["Código","Campaña","Estado","Grano","Kg embolsados","Kg restantes","Fecha embolsado","Embolsó","Lote","Latitud","Longitud","Largo (m)","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"]];
   [...silos.values()].sort((a,b) => (a.fechaEmbolsado||"").localeCompare(b.fechaEmbolsado||"")).forEach(s => { const c = s.calidad || {};
-    rows.push([s.codigo, s.estado || "activo", s.grano, s.kgInicial, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.lote, s.lat, s.lng, s.largo, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]); });
+    rows.push([s.codigo, campOf(s), s.estado || "activo", s.grano, s.kgInicial, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.lote, s.lat, s.lng, s.largo, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]); });
   saveFile(csv(rows), "silo-bolsas-" + today() + ".csv");
 });
 $("bExpM").addEventListener("click", () => {
-  const rows = [["Fecha","Código silo","Tipo","Kg","Destino","Detalle destino","Comprador","Carta de porte","Precio","Motivo baja","Cierra bolsa","Observaciones","Cargó"]];
+  const rows = [["Fecha","Código silo","Tipo","Kg","Destino","Detalle destino","Comprador","Carta de porte","Precio","Motivo baja","Cierra bolsa","Observaciones","Cargó","Anulado","Motivo anulación"]];
   [...movs].sort((a,b) => (a.fecha||"").localeCompare(b.fecha||"") || (a.creadoEn||0)-(b.creadoEn||0)).forEach(m =>
-    rows.push([fmtDate(m.fecha), m.siloId, TIPOS[m.tipo] || m.tipo, m.kg, m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario]));
+    rows.push([fmtDate(m.fecha), m.siloId, TIPOS[m.tipo] || m.tipo, m.kg, m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario, m.anulado ? "Sí" : "", m.motivoAnulacion]));
   saveFile(csv(rows), "movimientos-" + today() + ".csv");
 });
 
-/* ---------- etiquetas en blanco ---------- */
-function genLabels(){
-  const n = +$("labN").value, codes = new Set(); while (codes.size < n) codes.add(newCode());
-  $("sheet").innerHTML = [...codes].map(c => labelHtml(c, "Escanear para cargar datos")).join("");
+/* ---------- lotes de etiquetas (PDF) ---------- */
+const LAYOUT = {grande:{w:90, cols:2, rows:2}, mediana:{w:62, cols:3, rows:3}};
+function loadJsPDF(){
+  if (window.jspdf) return Promise.resolve(window.jspdf.jsPDF);
+  return new Promise((ok, ko) => { const sc = document.createElement("script"); sc.src = "vendor/jspdf.umd.min.js"; sc.onload = () => ok(window.jspdf.jsPDF); sc.onerror = ko; document.head.appendChild(sc); });
 }
-$("bGenLab").addEventListener("click", genLabels);
-$("bPrint").addEventListener("click", () => window.print());
+async function lotePdf(l, size){
+  const JsPDF = await loadJsPDF(), L = LAYOUT[size] || LAYOUT.grande, pdf = new JsPDF({unit:"mm", format:"a4"});
+  const k = L.w / 90, H = 115 * k, per = L.cols * L.rows, gx = (210 - L.cols * L.w) / (L.cols + 1), gy = (297 - L.rows * H) / (L.rows + 1);
+  for (let i = 0; i < l.cantidad; i++) {
+    if (i && i % per === 0) pdf.addPage();
+    const j = i % per, x0 = gx + (j % L.cols) * (L.w + gx), y0 = gy + Math.floor(j / L.cols) * (H + gy), code = seqCode(l.desde + i);
+    pdf.setDrawColor(170); pdf.setLineWidth(0.2); pdf.setLineDashPattern([1.5, 1.5], 0); pdf.rect(x0, y0, L.w, H);
+    pdf.setLineDashPattern([], 0); pdf.setDrawColor(0); pdf.setLineWidth(0.8 * k); pdf.rect(x0 + 2.5*k, y0 + 2.5*k, L.w - 5*k, H - 5*k);
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(11 * k); pdf.text("Antiguas Estancias Don Roberto", x0 + L.w/2, y0 + 10*k, {align:"center"});
+    // QR con zona blanca de 4 módulos alrededor (necesaria para que lea bien)
+    const {n, dark} = qrMatrix(qrPayload(code)), qs = L.w - 12*k, cell = qs / (n + 8), qx = x0 + 6*k + 4*cell, qy = y0 + 12*k + 4*cell;
+    pdf.setFillColor(0);
+    for (let rr = 0; rr < n; rr++) { let c = 0; while (c < n) { if (!dark(rr, c)) { c++; continue; } let e = c; while (e < n && dark(rr, e)) e++; pdf.rect(qx + c*cell, qy + rr*cell, (e - c)*cell + 0.02, cell + 0.02, "F"); c = e; } }
+    const yc = y0 + 12*k + qs + 9*k;
+    pdf.setFont("courier", "bold"); pdf.setFontSize(30 * k); pdf.text(code, x0 + L.w/2, yc, {align:"center"});
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(9 * k); pdf.text("Lote " + l.numero + " · N° " + (i + 1) + " de " + l.cantidad, x0 + L.w/2, yc + 6.5*k, {align:"center"});
+  }
+  const blob = pdf.output("blob"), name = "etiquetas-lote-" + l.numero + ".pdf";
+  const file = new File([blob], name, {type:"application/pdf"});
+  if (navigator.canShare?.({files:[file]}) && /iPhone|iPad|Android/i.test(navigator.userAgent)) { try { await navigator.share({files:[file], title:name}); return; } catch (e) { if (e.name === "AbortError") return; } }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+function renderLotes(){
+  const el = $("lotesList"); if (!el) return;
+  const used = new Set([...silos.keys()]);
+  el.innerHTML = lotes.length ? [...lotes].sort((a,b) => b.numero - a.numero).map(l => {
+    let u = 0; for (let i = 0; i < l.cantidad; i++) if (used.has(seqCode(l.desde + i))) u++;
+    return '<div class="item" style="grid-template-columns:1fr auto"><div><b>Lote ' + l.numero + '</b> · ' + l.cantidad + ' etiquetas<div class="mut">' + esc(seqCode(l.desde)) + ' a ' + esc(seqCode(l.desde + l.cantidad - 1)) + ' · ' + u + ' asignadas · ' + new Date(l.creadoEn).toLocaleDateString("es-AR") + '</div></div><button class="ghost" type="button" data-pdf="' + l.numero + '">PDF</button></div>';
+  }).join("") : '<p class="mut">Todavía no generaste lotes.</p>';
+  el.querySelectorAll("[data-pdf]").forEach(b => b.addEventListener("click", async () => { b.disabled = true; b.textContent = "Generando…"; try { await lotePdf(lotes.find(l => l.numero === +b.dataset.pdf), $("labSize").value); } finally { b.disabled = false; b.textContent = "PDF"; } }));
+}
+$("bGenLab").addEventListener("click", async () => {
+  const n = Math.round(+$("labN").value), msg = $("labMsg"), say = (t, cls) => { msg.className = "note " + (cls || ""); msg.textContent = t; };
+  if (!(n >= 1 && n <= 500)) return say("Elegí entre 1 y 500 etiquetas.", "err");
+  if (!fs) return say("Sin conexión a la base de datos.", "err");
+  if (!navigator.onLine) return say("Para crear un lote hace falta señal, así los números no se repiten.", "err");
+  $("bGenLab").disabled = true; say("Reservando números…");
+  try {
+    const lote = await runTransaction(fs, async tx => {
+      const ref = doc(fs, "config", "contador"), snap = await tx.get(ref), d = snap.exists() ? snap.data() : {};
+      const desde = (d.ultimo || 0) + 1, numero = (d.lotes || 0) + 1, l = {numero, desde, cantidad:n, creadoPor:me, creadoEn:Date.now()};
+      tx.set(ref, {ultimo: desde + n - 1, lotes: numero}); tx.set(doc(fs, "lotes", "lote-" + numero), l);
+      return l;
+    });
+    say("Lote " + lote.numero + " creado. Generando PDF…", "okn");
+    await lotePdf(lote, $("labSize").value);
+    say("Lote " + lote.numero + " listo: " + seqCode(lote.desde) + " a " + seqCode(lote.desde + n - 1) + ".", "okn");
+  } catch (e) {
+    console.error(e); say(e?.code === "permission-denied" ? "Falta actualizar las reglas de Firestore para crear lotes (ver mensaje de Claude)." : "No se pudo crear el lote. Probá de nuevo con buena señal.", "err");
+  } finally { $("bGenLab").disabled = false; }
+});
 
 /* ---------- alta / corrección ---------- */
 function resetForm(){
   $("fSilo").reset(); $("fecha").value = today(); $("fErr").classList.add("hide"); $("coordHint").textContent = HINT;
+  campTouched = false; fillCamps(campanaDe(today()));
   $("formTitle").textContent = presetCode ? "Alta de " + presetCode : "Nuevo silo bolsa";
   $("formSub").textContent = presetCode ? "Este código queda asociado al silo bolsa." : "Al guardar se genera el código único, el QR y la etiqueta.";
   $("bSave").textContent = presetCode ? "Guardar silo bolsa" : "Guardar y generar QR";
@@ -239,9 +310,16 @@ function startEdit(s){
   $("formTitle").textContent = "Corregir " + s.codigo; $("formSub").textContent = ""; $("bSave").textContent = "Guardar cambios";
   $("coords").value = typeof s.lat === "number" ? s.lat + ", " + s.lng : ""; $("lote").value = s.lote || ""; $("grano").value = s.grano || "";
   $("kg").value = s.kgInicial || ""; $("largo").value = s.largo || ""; $("hum").value = c.humedad ?? ""; $("grado").value = c.grado || "";
+  campTouched = true; fillCamps(campOf(s));
   $("prot").value = c.proteina ?? ""; $("dano").value = c.dano ?? ""; $("obsCal").value = c.obs || ""; $("fecha").value = s.fechaEmbolsado || ""; $("embol").value = s.embolsador || "";
   showCoordHint();
 }
+function fillCamps(val){
+  const st = +campanaDe(today()).slice(0,4), opts = new Set([val]); for (let y = st + 1; y >= st - 3; y--) opts.add(y + "/" + String((y+1)%100).padStart(2,"0"));
+  $("campana").innerHTML = [...opts].filter(Boolean).sort().reverse().map(c => '<option>' + esc(c) + '</option>').join(""); $("campana").value = val;
+}
+$("fecha").addEventListener("change", () => { if (!campTouched && $("fecha").value) fillCamps(campanaDe($("fecha").value)); });
+$("campana").addEventListener("change", () => campTouched = true);
 const numOrNull = v => v === "" ? null : +v;
 function commit(batch, onErr){ batch.commit().catch(e => { console.error(e); onErr?.(e); showConn((e?.code === "permission-denied" ? "No tenés permiso para guardar. " : "Un cambio no se pudo guardar. ") + "Revisá y volvé a cargarlo.", true); }); }
 $("fSilo").addEventListener("submit", e => {
@@ -255,7 +333,7 @@ $("fSilo").addEventListener("submit", e => {
   if (!$("embol").value.trim()) return err("Indicá quién realizó el embolsado.");
   const data = {lat:p.lat, lng:p.lng, lote:$("lote").value.trim(), grano:$("grano").value, kgInicial:kg, largo:numOrNull($("largo").value),
     calidad:{humedad:numOrNull($("hum").value), grado:$("grado").value, proteina:numOrNull($("prot").value), dano:numOrNull($("dano").value), obs:$("obsCal").value.trim()},
-    fechaEmbolsado:$("fecha").value, embolsador:$("embol").value.trim()};
+    fechaEmbolsado:$("fecha").value, campana:$("campana").value || campanaDe($("fecha").value), embolsador:$("embol").value.trim()};
   const b = writeBatch(fs); let code;
   if (editing) { code = editing; b.update(doc(fs, "silos", code), {...data, editadoPor:me, editadoEn:Date.now()}); }
   else {
@@ -275,34 +353,65 @@ function setMovTipo(t){
   $("mCloseRow").classList.toggle("hide", t === "baja"); $("mKg").closest("label").classList.toggle("hide", t === "baja");
 }
 $("movSeg").querySelectorAll("button").forEach(b => b.addEventListener("click", () => setMovTipo(b.dataset.t)));
-function openMov(t){
+function openMov(t, fix){
   const s = silos.get(current); if (!s) return;
+  corrigiendo = fix || null;
   $("fMov").reset(); $("mFecha").value = today(); $("mErr").classList.add("hide");
-  $("movTitle").textContent = s.codigo + " · quedan " + fmtKg(restante(s));
+  $("mFixRow").classList.toggle("hide", !fix); $("mAnular").classList.toggle("hide", !fix);
+  $("mSave").textContent = fix ? "Guardar corrección" : "Guardar movimiento";
+  if (fix) {
+    t = fix.tipo; $("mKg").value = fix.kg || ""; $("mFecha").value = fix.fecha || today(); $("mObs").value = fix.obs || "";
+    if (fix.destino) $("mDest").value = fix.destino; $("mDestTxt").value = fix.destinoDetalle || "";
+    $("mComp").value = fix.comprador || ""; $("mCP").value = fix.cartaPorte || ""; $("mPrecio").value = fix.precio || ""; if (fix.motivo) $("mMotivo").value = fix.motivo;
+    $("mClose").checked = !!fix.cierra && fix.tipo !== "baja";
+  }
+  $("movTitle").textContent = (fix ? "Corregir movimiento · " : "") + s.codigo + " · quedan " + fmtKg(baseRest(s));
   setMovTipo(t); $("dMov").showModal();
 }
+// Kilos disponibles para el movimiento que se carga (si se corrige uno, sus kilos vuelven a la bolsa).
+function baseRest(s){
+  if (!corrigiendo) return restante(s);
+  return Math.max(0, (s.kgInicial||0) - vivos(movsOf(s.codigo)).filter(m => m.id !== corrigiendo.id && m.tipo !== "baja").reduce((t,m) => t + (m.kg||0), 0));
+}
 $("mCancel").addEventListener("click", () => $("dMov").close());
-$("mKg").addEventListener("input", () => { const s = silos.get(current); if (s && +$("mKg").value >= restante(s)) $("mClose").checked = true; });
+$("mKg").addEventListener("input", () => { const s = silos.get(current); if (s && +$("mKg").value >= baseRest(s)) $("mClose").checked = true; });
+// Anula el movimiento y el ajuste automático que generó al cerrar la bolsa.
+function anular(b, m, motivo){
+  const mark = {anulado:true, anuladoPor:me, anuladoEn:Date.now(), motivoAnulacion:motivo};
+  b.update(doc(fs, "movimientos", m.id), mark);
+  movs.filter(x => !x.anulado && x.auto && x.siloId === m.siloId && (m.grupo ? x.grupo === m.grupo : x.creadoEn === (m.creadoEn||0) + 1)).forEach(x => b.update(doc(fs, "movimientos", x.id), mark));
+}
+function reabrir(b, s){ b.update(doc(fs, "silos", s.codigo), {estado:"activo", fechaBaja:null, motivoBaja:null}); }
+$("mAnular").addEventListener("click", () => {
+  const s = silos.get(current), m = corrigiendo, why = $("mFix").value.trim();
+  if (!why) { $("mErr").textContent = "Escribí el motivo de la anulación."; $("mErr").classList.remove("hide"); return; }
+  const b = writeBatch(fs); anular(b, m, why);
+  if (m.cierra && s.estado === "baja") reabrir(b, s);
+  commit(b); $("dMov").close();
+});
 $("fMov").addEventListener("submit", e => {
   e.preventDefault();
   const s = silos.get(current), err = msg => { $("mErr").textContent = msg; $("mErr").classList.remove("hide"); };
   if (!s) return;
-  const r = restante(s), t = movTipo, kg = t === "baja" ? r : +$("mKg").value;
+  const fix = corrigiendo, why = $("mFix").value.trim();
+  if (fix && !why) return err("Escribí el motivo de la corrección.");
+  const r = baseRest(s), t = movTipo, kg = t === "baja" ? r : +$("mKg").value;
   if (t !== "baja" && !(kg > 0)) return err("Indicá los kilos.");
   if (t !== "baja" && kg > r) return err("No pueden salir más kilos de los que quedan (" + fmtKg(r) + ").");
   if (!$("mFecha").value) return err("Indicá la fecha.");
-  const cierra = t === "baja" || $("mClose").checked || kg >= r, now = Date.now();
-  const m = {siloId:s.codigo, tipo:t, kg, fecha:$("mFecha").value, obs:$("mObs").value.trim(), cierra, usuario:me, creadoEn:now};
+  const cierra = t === "baja" || $("mClose").checked || kg >= r, now = Date.now(), grupo = "g" + now.toString(36) + Math.random().toString(36).slice(2, 6);
+  const m = {siloId:s.codigo, tipo:t, kg, fecha:$("mFecha").value, obs:$("mObs").value.trim(), cierra, usuario:me, creadoEn:now, grupo};
   if (t === "alimentacion") { m.destino = $("mDest").value; m.destinoDetalle = $("mDestTxt").value.trim(); }
   if (t === "venta") { m.comprador = $("mComp").value.trim(); m.cartaPorte = $("mCP").value.trim(); m.precio = $("mPrecio").value.trim(); }
   if (t === "baja") m.motivo = $("mMotivo").value;
   const b = writeBatch(fs);
+  if (fix) { anular(b, fix, "Corregido: " + why); m.reemplazaA = fix.id; }
   b.set(doc(collection(fs, "movimientos")), m);
   if (cierra) {
     const rest = Math.max(0, r - (t === "baja" ? 0 : kg));
-    if (t !== "baja" && rest > 0) b.set(doc(collection(fs, "movimientos")), {siloId:s.codigo, tipo:"baja", kg:rest, fecha:m.fecha, motivo:"Diferencia al cierre", cierra:true, usuario:me, creadoEn:now+1});
+    if (t !== "baja" && rest > 0) b.set(doc(collection(fs, "movimientos")), {siloId:s.codigo, tipo:"baja", kg:rest, fecha:m.fecha, motivo:"Diferencia al cierre", cierra:true, auto:true, grupo, usuario:me, creadoEn:now+1});
     b.update(doc(fs, "silos", s.codigo), {estado:"baja", fechaBaja:m.fecha, motivoBaja: t === "baja" ? m.motivo : (t === "venta" ? "Vendido" : "Consumido en " + m.destino)});
-  }
+  } else if (fix && s.estado === "baja") reabrir(b, s);
   commit(b);
   $("dMov").close();
 });
@@ -387,8 +496,9 @@ if (!firebaseConfig?.apiKey) {
       if (!snap.metadata.fromCache) { clearTimeout(tm); showConn(""); }
       showSync(); renderAll();
     }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos." : "Error de conexión con la base de datos.", true)));
+    unsub.push(onSnapshot(collection(fs, "lotes"), snap => { lotes = snap.docs.map(d => d.data()); renderLotes(); }, () => {}));
     unsub.push(onSnapshot(collection(fs, "movimientos"), {includeMetadataChanges:true}, snap => {
-      movs = snap.docs.map(d => ({id:d.id, ...d.data()}));
+      movs = snap.docs.map(d => { const m = {id:d.id, ...d.data()}; if (m.motivo === "Diferencia al cierre") m.auto = true; return m; });
       pend.m = snap.metadata.hasPendingWrites; showSync(); renderAll();
     }, () => {}));
   });

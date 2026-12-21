@@ -7,10 +7,21 @@ service cloud.firestore {
       allow read, create, update: if signedIn();
       allow delete: if false;
     }
-    // Movimientos: se crean y no se modifican ni borran (historial auditable).
+    // Movimientos: no se borran ni se editan. Solo se pueden anular (queda registro de quién y por qué).
     match /movimientos/{id} {
       allow read, create: if signedIn();
+      allow update: if signedIn()
+        && resource.data.get('anulado', false) != true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['anulado', 'anuladoPor', 'anuladoEn', 'motivoAnulacion']);
+      allow delete: if false;
+    }
+    // Lotes de etiquetas y contador de numeración.
+    match /lotes/{id} {
+      allow read, create: if signedIn();
       allow update, delete: if false;
+    }
+    match /config/contador {
+      allow read, write: if signedIn();
     }
   }
 }

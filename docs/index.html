@@ -33,24 +33,32 @@
 <header><div class="wrap">
   <div class="brand"><div><b>Silo Bolsas</b><small>Antiguas Estancias Don Roberto</small></div>
     <div style="text-align:right"><div id="who" class="sync"></div><div id="sync" class="sync"></div></div></div>
-  <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#nuevo" id="n-nuevo">Nuevo</a><a href="#historial" id="n-historial">Movimientos</a><a href="#etiquetas" id="n-etiquetas">Etiquetas</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
+  <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#nuevo" id="n-nuevo">Sin etiqueta</a><a href="#historial" id="n-historial">Movimientos</a><a href="#etiquetas" id="n-etiquetas">Etiquetas</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
 </div></header>
 <main class="wrap">
   <div id="conn" class="note hide"></div>
 
   <section id="v-inicio">
     <div class="hero">
-      <h1>Buscá un silo bolsa</h1>
       <div class="acts">
-        <button class="pri" id="bScan" type="button">Escanear QR</button>
+        <button class="pri" id="bScan" type="button">Escanear etiqueta</button>
         <button class="sec" id="bCode" type="button">Ingresar código</button>
-        <a class="btn sec" href="#nuevo">+ Nuevo silo bolsa</a>
       </div>
-      <div id="scanMsg" class="hide"></div>
+      <div class="row" style="justify-content:space-between">
+        <h1>Resumen</h1>
+        <select id="fCamp" aria-label="Campaña" style="flex:0 1 220px;background:#fff;color:#14231a;border:0;font-weight:600"></select>
+      </div>
       <div class="stats">
-        <div class="stat"><b id="sAct">–</b><span>silo bolsas activos</span></div>
-        <div class="stat"><b id="sKg">–</b><span>toneladas almacenadas</span></div>
+        <div class="stat"><b id="sAlta">–</b><span>dados de alta</span></div>
+        <div class="stat"><b id="sAct">–</b><span>activos</span></div>
         <div class="stat"><b id="sBaja">–</b><span>dados de baja</span></div>
+      </div>
+      <div class="stats">
+        <div class="stat"><b id="sEmb">–</b><span>embolsado</span></div>
+        <div class="stat"><b id="sKg">–</b><span>en stock</span></div>
+        <div class="stat"><b id="sAli">–</b><span>a alimentación</span></div>
+        <div class="stat"><b id="sVen">–</b><span>vendido</span></div>
+        <div class="stat"><b id="sDif">–</b><span>diferencias al cierre</span></div>
       </div>
       <div class="bars" id="byGrain"></div>
     </div>
@@ -92,6 +100,7 @@
       <h3 style="margin-top:14px">Embolsado</h3>
       <div class="grid2" style="margin-top:10px">
         <label>Fecha de embolsado<input id="fecha" type="date" required></label>
+        <label>Campaña<select id="campana"></select></label>
         <label>Quién realizó el embolsado<input id="embol" list="embolList" placeholder="Nombre o contratista" required></label>
       </div>
       <datalist id="embolList"></datalist>
@@ -111,13 +120,17 @@
   </section>
 
   <section id="v-etiquetas" class="hide">
-    <div class="noprint">
-      <h2 style="font-size:30px;margin:6px 0">Etiquetas para imprimir</h2>
-      <p class="mut">Generá etiquetas con códigos nuevos sin asignar. Se pegan en la bolsa y, al escanearlas por primera vez, la app ofrece cargar los datos del silo.</p>
-      <div class="card row"><label style="flex:0 1 160px">Cantidad<select id="labN"><option>2</option><option>4</option><option selected>6</option><option>8</option><option>12</option><option>20</option></select></label>
-        <button class="pri" type="button" id="bGenLab" style="align-self:end">Generar</button><button class="ghost" type="button" id="bPrint" style="align-self:end">Imprimir</button></div>
+    <h2 style="font-size:30px;margin:6px 0">Etiquetas</h2>
+    <p class="mut">Generá un lote de etiquetas numeradas, imprimilas y colocalas en el campo a medida que se llenan las bolsas. Al escanear una etiqueta nueva, la app pide los datos del silo bolsa. Los números no se repiten nunca.</p>
+    <div class="card">
+      <div class="grid2">
+        <label>Cantidad de etiquetas<input id="labN" type="number" inputmode="numeric" min="1" max="500" value="200"></label>
+        <label>Tamaño<select id="labSize"><option value="grande">Grande 9 cm · 4 por hoja A4</option><option value="mediana">Mediana 6 cm · 9 por hoja A4</option></select></label>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="pri" type="button" id="bGenLab">Crear lote y descargar PDF</button></div>
+      <div id="labMsg" class="hide"></div>
     </div>
-    <div class="sheet" id="sheet"></div>
+    <div class="card"><h3>Lotes generados</h3><div class="list" id="lotesList"></div></div>
   </section>
 
   <section id="v-ayuda" class="hide">
@@ -178,8 +191,9 @@
   </div>
   <label id="mCloseRow" style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input id="mClose" type="checkbox" style="width:24px;min-height:24px"> Con este movimiento la bolsa queda vacía (dar de baja)</label>
   <label>Observaciones<textarea id="mObs"></textarea></label>
+  <label id="mFixRow" class="hide">Motivo de la corrección o anulación<input id="mFix" placeholder="Ej.: se cargaron mal los kilos"></label>
   <div id="mErr" class="note err hide"></div>
-  <div class="row"><button class="pri" type="submit" id="mSave">Guardar movimiento</button><button class="ghost" type="button" id="mCancel">Cancelar</button></div>
+  <div class="row"><button class="pri" type="submit" id="mSave">Guardar movimiento</button><button class="dang hide" type="button" id="mAnular">Anular</button><button class="ghost" type="button" id="mCancel">Cancelar</button></div>
 </form></dialog>
 
 <script src="vendor/qrcode.js"></script>
