@@ -1,5 +1,5 @@
 // Guarda la app en el teléfono para abrirla sin señal. Los datos los maneja Firestore aparte.
-const CACHE = "silobolsas-v1";
+const CACHE = "silobolsas-v2";
 const SHELL = ["./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
   "vendor/firebase.js", "vendor/jsQR.js", "vendor/qrcode.js", "icons/icon-192.png", "icons/apple-touch-icon.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

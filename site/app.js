@@ -194,6 +194,30 @@ $("q").addEventListener("input", renderHome);
 $("fEst").addEventListener("change", renderHome);
 function renderAll(){ renderHome(); if (!$("v-silo").classList.contains("hide")) renderSilo(); if (!$("v-historial").classList.contains("hide")) renderHist(); }
 
+/* ---------- exportar a planilla ---------- */
+function csv(rows){
+  const cell = v => { if (v == null) return ""; if (typeof v === "number") return String(v).replace(".", ","); let t = String(v); if (/^[=+\-@]/.test(t)) t = "'" + t; return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  return "\ufeff" + rows.map(r => r.map(cell).join(";")).join("\r\n");
+}
+async function saveFile(text, name){
+  const blob = new Blob([text], {type:"text/csv;charset=utf-8"}), file = new File([blob], name, {type:"text/csv"});
+  if (navigator.canShare?.({files:[file]})) { try { await navigator.share({files:[file], title:name}); return; } catch (e) { if (e.name === "AbortError") return; } }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$("bExpS").addEventListener("click", () => {
+  const rows = [["Código","Estado","Grano","Kg embolsados","Kg restantes","Fecha embolsado","Embolsó","Lote","Latitud","Longitud","Largo (m)","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"]];
+  [...silos.values()].sort((a,b) => (a.fechaEmbolsado||"").localeCompare(b.fechaEmbolsado||"")).forEach(s => { const c = s.calidad || {};
+    rows.push([s.codigo, s.estado || "activo", s.grano, s.kgInicial, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.lote, s.lat, s.lng, s.largo, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]); });
+  saveFile(csv(rows), "silo-bolsas-" + today() + ".csv");
+});
+$("bExpM").addEventListener("click", () => {
+  const rows = [["Fecha","Código silo","Tipo","Kg","Destino","Detalle destino","Comprador","Carta de porte","Precio","Motivo baja","Cierra bolsa","Observaciones","Cargó"]];
+  [...movs].sort((a,b) => (a.fecha||"").localeCompare(b.fecha||"") || (a.creadoEn||0)-(b.creadoEn||0)).forEach(m =>
+    rows.push([fmtDate(m.fecha), m.siloId, TIPOS[m.tipo] || m.tipo, m.kg, m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario]));
+  saveFile(csv(rows), "movimientos-" + today() + ".csv");
+});
+
 /* ---------- etiquetas en blanco ---------- */
 function genLabels(){
   const n = +$("labN").value, codes = new Set(); while (codes.size < n) codes.add(newCode());
