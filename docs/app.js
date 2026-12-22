@@ -14,7 +14,7 @@ const TIPOS = {alimentacion:"Alimentación", venta:"Venta", baja:"Baja"};
 const APP_URL = location.origin + location.pathname.replace(/index\.html$/, "");
 
 let fs = null, auth = null, me = null;
-let silos = new Map(), movs = [], lotes = [], lotesLoaded = false, loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
+let silos = new Map(), movs = [], lotes = [], lotesLoaded = false, lotesCache = false, loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
 let current = null, movTipo = "alimentacion", editing = null, presetCode = null, corrigiendo = null, campTouched = false;
 
 /* ---------- códigos ---------- */
@@ -137,7 +137,7 @@ function renderSilo(){
   const el = $("v-silo"); if (!current) return;
   const s = silos.get(current);
   if (!s) {
-    const n = normCode(current).ok ? seqNum(current) : null, valid = n != null && lotes.some(l => n >= l.desde && n < l.desde + l.cantidad);
+    const n = normCode(current).ok ? seqNum(current) : null, valid = n != null && (lotes.some(l => n >= l.desde && n < l.desde + l.cantidad) || (lotesCache && !lotes.length));
     el.innerHTML = !loaded || !lotesLoaded ? '<p class="mut">Cargando ' + esc(current) + '…</p>' : valid
       ? '<div class="hero"><span class="tag" style="background:var(--wheat);color:var(--wheatInk);justify-self:start">Etiqueta sin usar</span><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(current) + '</div><p style="margin:0;opacity:.9">Este código todavía no tiene un silo bolsa asignado. Cargá los datos para asociarlo.</p><div class="acts"><button class="pri" id="bClaim" type="button">Dar de alta con este código</button><a class="btn sec" href="#inicio">Volver</a></div></div>'
       : '<div class="card"><h2>No encontramos ' + esc(current) + '</h2><p class="mut">' + (normCode(current).ok ? "Ese código no corresponde a ninguna etiqueta impresa desde la app. Revisá que esté bien escrito." : "Revisá el código.") + '</p><a class="btn ghost" href="#inicio">Volver</a></div>';
@@ -457,7 +457,7 @@ if (!firebaseConfig?.apiKey) {
     unsub.forEach(f => f()); unsub = [];
     if (!u) { me = null; $("login").classList.remove("hide"); $("who").textContent = ""; return; }
     me = u.email; $("login").classList.add("hide"); $("who").textContent = u.email;
-    const tm = setTimeout(() => { if (!loaded) showConn("Sin conexión: se muestran los datos guardados en el teléfono. Lo que cargues se sube solo al volver la señal."); }, 10000);
+    const tm = setTimeout(() => { if (!loaded) showConn("Señal débil o sin conexión: trabajás con los datos guardados en el teléfono. Lo que cargues se sube solo cuando vuelva la señal."); }, 4000);
     unsub.push(onSnapshot(collection(fs, "silos"), {includeMetadataChanges:true}, snap => {
       silos = new Map(snap.docs.map(d => [d.id, {...d.data(), codigo:d.id}]));
       pend.s = snap.metadata.hasPendingWrites;
@@ -465,7 +465,7 @@ if (!firebaseConfig?.apiKey) {
       if (!snap.metadata.fromCache) { clearTimeout(tm); showConn(""); }
       showSync(); renderAll();
     }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos." : "Error de conexión con la base de datos.", true)));
-    unsub.push(onSnapshot(collection(fs, "lotes"), snap => { lotes = snap.docs.map(d => d.data()); lotesLoaded = true; renderLotes(); if (!$("v-silo").classList.contains("hide")) renderSilo(); }, () => {}));
+    unsub.push(onSnapshot(collection(fs, "lotes"), snap => { lotes = snap.docs.map(d => d.data()); lotesLoaded = true; lotesCache = snap.metadata.fromCache; renderLotes(); if (!$("v-silo").classList.contains("hide")) renderSilo(); }, () => {}));
     unsub.push(onSnapshot(collection(fs, "movimientos"), {includeMetadataChanges:true}, snap => {
       movs = snap.docs.map(d => { const m = {id:d.id, ...d.data()}; if (m.motivo === "Diferencia al cierre") m.auto = true; return m; });
       pend.m = snap.metadata.hasPendingWrites; showSync(); renderAll();
@@ -485,8 +485,21 @@ if (!firebaseConfig?.apiKey) {
 }
 
 if ("serviceWorker" in navigator) {
-  // Cuando se publica una versión nueva, la app se recarga sola una vez.
+  // Una versión nueva se baja por detrás. Se aplica sola solo cuando no hay nada a medio cargar;
+  // si no, aparece el aviso "Actualizar" y la persona elige el momento.
+  const busy = () => !$("v-nuevo").classList.contains("hide") || [...document.querySelectorAll("dialog")].some(d => d.open);
+  let waiting = null;
+  const offer = w => { waiting = w; $("upd").classList.remove("hide"); };
+  // Si la persona sale de la app sin nada a medio cargar, se aplica en ese momento.
+  document.addEventListener("visibilitychange", () => { if (document.hidden && waiting && !busy()) waiting.postMessage("activar"); });
+  $("bUpd").addEventListener("click", () => waiting?.postMessage("activar"));
   const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) location.reload(); });
-  navigator.serviceWorker.register("sw.js").then(reg => { reg.update(); document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update(); }); }).catch(() => {});
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !reloading) { reloading = true; location.reload(); } });
+  navigator.serviceWorker.register("sw.js").then(reg => {
+    const watch = w => w && w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) offer(w); });
+    if (reg.waiting && navigator.serviceWorker.controller) offer(reg.waiting);
+    reg.addEventListener("updatefound", () => watch(reg.installing));
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
 }

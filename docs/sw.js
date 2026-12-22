@@ -1,13 +1,26 @@
-// Guarda la app en el teléfono para abrirla sin señal. Los datos los maneja Firestore aparte.
-const CACHE = "silobolsas-v4";
+// Guarda la app en el teléfono para que abra al instante, con o sin señal.
+// Cada versión publicada cambia CACHE: el teléfono la baja completa por detrás y la usa en la próxima apertura.
+// Los datos (silos y movimientos) los maneja Firestore aparte, con su propia copia local.
+const CACHE = "silobolsas-v5";
 const SHELL = ["./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
-  "vendor/firebase.js", "vendor/jsQR.js", "vendor/qrcode.js", "vendor/jspdf.umd.min.js", "icons/icon-192.png", "icons/apple-touch-icon.png"];
-self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
-self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+  "vendor/firebase.js", "vendor/jsQR.js", "vendor/qrcode.js", "vendor/jspdf.umd.min.js",
+  "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",
+  "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2", "fonts/inter-latin-600-normal.woff2",
+  "fonts/outfit-latin-500-normal.woff2", "fonts/outfit-latin-600-normal.woff2", "fonts/outfit-latin-700-normal.woff2"];
+self.addEventListener("install", e => {
+  // cache: "reload" evita copias viejas del navegador: la versión nueva entra completa o no entra.
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, {cache: "reload"})))));
+});
+self.addEventListener("message", e => { if (e.data === "activar") self.skipWaiting(); });
+self.addEventListener("activate", e => {
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
 self.addEventListener("fetch", e => {
   const u = new URL(e.request.url);
-  if (e.request.method !== "GET" || (u.origin !== location.origin && u.hostname !== "fonts.googleapis.com" && u.hostname !== "fonts.gstatic.com")) return;
-  // Red primero (para recibir actualizaciones); si no hay señal, lo guardado.
-  e.respondWith(fetch(e.request).then(r => { if (r.ok) { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); } return r; })
-    .catch(() => caches.match(e.request, {ignoreSearch: true}).then(r => r || caches.match("index.html"))));
+  if (e.request.method !== "GET" || u.origin !== location.origin) return;
+  // Primero lo guardado en el teléfono (abre al instante); si falta algo, la red.
+  e.respondWith(caches.open(CACHE).then(c => c.match(e.request, {ignoreSearch: true}).then(hit => hit || fetch(e.request).then(r => {
+    if (r.ok) c.put(e.request, r.clone());
+    return r;
+  }).catch(() => e.request.mode === "navigate" ? c.match("index.html") : Response.error()))));
 });
