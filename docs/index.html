@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Silo Bolsas · Don Roberto</title>
-<meta name="theme-color" content="#1f4a30">
+<meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Silo Bolsas">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -17,9 +17,8 @@
 <body>
 <div id="login" class="hide">
   <form id="fLogin" novalidate>
-    <img src="icons/icon-192.png" alt="" width="72" height="72" style="border-radius:16px">
+    <div style="background:#fff;border-radius:16px;padding:14px 18px;text-align:center"><img src="icons/logo.png" alt="Antiguas Estancias Don Roberto S.A." style="width:100%;max-width:260px;height:auto"></div>
     <h1>Silo Bolsas</h1>
-    <p style="margin:0;opacity:.85">Antiguas Estancias Don Roberto</p>
     <label style="color:#fff">Email<input id="lEmail" type="email" autocomplete="username" required></label>
     <label style="color:#fff">Contraseña<input id="lPass" type="password" autocomplete="current-password" required></label>
     <div id="lErr" class="note err hide"></div>
@@ -29,8 +28,10 @@
 </div>
 
 <header><div class="wrap">
-  <div class="brand"><div><b>Silo Bolsas</b><small>Antiguas Estancias Don Roberto</small></div>
-    <div style="text-align:right"><div id="who" class="sync"></div><div id="sync" class="sync"></div></div></div>
+  <div class="brand">
+    <img class="logo" src="icons/logo.png" alt="Antiguas Estancias Don Roberto S.A." width="600" height="358">
+    <div class="me"><b>Silo Bolsas</b><div id="who" class="sync"></div><div id="sync" class="sync"></div></div>
+  </div>
   <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#historial" id="n-historial">Movimientos</a><a href="#etiquetas" id="n-etiquetas">Etiquetas</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
 </div></header>
 <main class="wrap">
@@ -48,16 +49,16 @@
         <select id="fCamp" aria-label="Campaña" style="flex:0 1 220px;background:#fff;color:#14231a;border:0;font-weight:600"></select>
       </div>
       <div class="stats">
-        <div class="stat"><b id="sAlta">–</b><span>dados de alta</span></div>
-        <div class="stat"><b id="sAct">–</b><span>activos</span></div>
-        <div class="stat"><b id="sBaja">–</b><span>dados de baja</span></div>
+        <div class="stat"><b id="sAlta">–</b><span>Dados de alta</span></div>
+        <div class="stat"><b id="sAct">–</b><span>Activos</span></div>
+        <div class="stat"><b id="sBaja">–</b><span>Dados de baja</span></div>
       </div>
       <div class="stats">
-        <div class="stat"><b id="sEmb">–</b><span>embolsado</span></div>
-        <div class="stat"><b id="sKg">–</b><span>en stock</span></div>
-        <div class="stat"><b id="sAli">–</b><span>a alimentación</span></div>
-        <div class="stat"><b id="sVen">–</b><span>vendido</span></div>
-        <div class="stat"><b id="sDif">–</b><span>diferencias al cierre</span></div>
+        <div class="stat"><b id="sEmb">–</b><span>Embolsado</span></div>
+        <div class="stat"><b id="sKg">–</b><span>En stock</span></div>
+        <div class="stat"><b id="sAli">–</b><span>A alimentación</span></div>
+        <div class="stat"><b id="sVen">–</b><span>Vendido</span></div>
+        <div class="stat"><b id="sDif">–</b><span>Diferencias al cierre</span></div>
       </div>
       <div class="bars" id="byGrain"></div>
     </div>

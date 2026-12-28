@@ -92,3 +92,12 @@ main{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
 .stat b{font-size:26px}
 .stats{grid-template-columns:repeat(auto-fit,minmax(96px,1fr))}
 .stat span{font-size:13px}
+header{background:#fff;color:var(--ink);padding:0;border-bottom:0}
+header .brand{padding:calc(10px + env(safe-area-inset-top)) 16px 10px;gap:14px;align-items:center}
+header .logo{height:84px;width:auto;flex:none}
+header .me{text-align:right;flex:1 1 auto;min-width:0}
+header .me b{font:600 20px Outfit,sans-serif;color:var(--field);display:block}
+header .me .sync{color:var(--mut);opacity:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav{background:var(--field);margin-top:0;padding:8px 12px 0}
+@media(min-width:700px){header .logo{height:100px}}
+nav{box-shadow:0 0 0 100vmax var(--field);clip-path:inset(0 -100vmax)}
