@@ -118,3 +118,5 @@ body.ro .w{display:none!important}
 .itemW{display:grid;gap:2px}.itemA{justify-content:flex-end;gap:4px}
 .link2{background:none;border:0;min-height:36px;padding:4px 10px;font:600 14px Inter,sans-serif;color:var(--field);text-decoration:underline;cursor:pointer}.link2.red{color:var(--red)}
 .movA{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0}
+.stats.kg{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.stats.kg b{font-size:24px}.stat b small{font-size:.6em;font-weight:600}
+.bar .tn{white-space:nowrap}

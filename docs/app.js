@@ -135,9 +135,10 @@ function renderHome(){
   const ids = new Set(inC.map(s => s.codigo)), mv = vivos(movs).filter(m => ids.has(m.siloId));
   const kgEmb = inC.reduce((t,s) => t + (s.kgInicial||0), 0), kgStock = act.reduce((t,s) => t + restante(s), 0);
   const sum = tp => mv.filter(m => m.tipo === tp).reduce((t,m) => t + (m.kg||0), 0);
-  const t = n => loaded ? (n/1000).toLocaleString("es-AR", {maximumFractionDigits:1}) + " Tn" : "–", c = n => loaded ? n.toLocaleString("es-AR") : "–";
+  const t = n => loaded ? Math.round(n).toLocaleString("es-AR") + " kg" : "–", c = n => loaded ? n.toLocaleString("es-AR") : "–";
   $("sAlta").textContent = c(inC.length); $("sAct").textContent = c(act.length); $("sBaja").textContent = c(inC.length - act.length);
-  $("sEmb").textContent = t(kgEmb); $("sKg").textContent = t(kgStock); $("sAli").textContent = t(sum("alimentacion")); $("sVen").textContent = t(sum("venta")); $("sDif").textContent = t(sum("baja"));
+  const tk = n => loaded ? Math.round(n).toLocaleString("es-AR") + "<small> kg</small>" : "–";
+  $("sEmb").innerHTML = tk(kgEmb); $("sKg").innerHTML = tk(kgStock); $("sAli").innerHTML = tk(sum("alimentacion")); $("sVen").innerHTML = tk(sum("venta")); $("sDif").innerHTML = tk(sum("baja"));
   const g = {}; inC.forEach(s => { const x = g[s.grano] ||= {e:0, st:0}; x.e += s.kgInicial||0; if (s.estado !== "baja") x.st += restante(s); });
   const mx = Math.max(1, ...Object.values(g).map(x => x.e));
   const nb = {}; act.forEach(s => nb[s.grano] = (nb[s.grano] || 0) + 1);
