@@ -382,8 +382,8 @@ function csv(rows){
   const cell = v => { if (v == null) return ""; if (typeof v === "number") return String(v).replace(".", ","); let t = String(v); if (/^[=+\-@]/.test(t)) t = "'" + t; return /[;"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
   return "\ufeff" + rows.map(r => r.map(cell).join(";")).join("\r\n");
 }
-async function saveFile(text, name){
-  const blob = new Blob([text], {type:"text/csv;charset=utf-8"}), file = new File([blob], name, {type:"text/csv"});
+async function saveFile(text, name, type = "text/csv"){
+  const blob = text instanceof Blob ? text : new Blob([text], {type: type + ";charset=utf-8"}), file = new File([blob], name, {type});
   if (navigator.canShare?.({files:[file]})) { try { await navigator.share({files:[file], title:name}); return; } catch (e) { if (e.name === "AbortError") return; } }
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -423,6 +423,107 @@ function reporte(F, head, rowOf, kgCols, items, sumOf){
   return rows;
 }
 const fileTag = F => (F.camp === "*" ? "todas" : F.camp.replace("/", "-")) + (F.fc || F.fl || F.fe ? "-filtrado" : "");
+/* ---------- informes en PDF ---------- */
+const loadScript = src => new Promise((ok, ko) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => ko(new Error("No se pudo cargar " + src)); document.head.appendChild(s); });
+async function loadPdf(){
+  if (!window.jspdf) await loadScript("vendor/jspdf.umd.min.js");
+  if (!window.autoTable) await loadScript("vendor/jspdf.plugin.autotable.min.js");
+}
+let logoData = null;
+async function logo(){
+  if (logoData) return logoData;
+  try {
+    const img = new Image(); img.src = "icons/logo.png"; await img.decode();
+    const cv = document.createElement("canvas"); cv.width = 400; cv.height = Math.round(400 * img.naturalHeight / img.naturalWidth);
+    const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(img, 0, 0, cv.width, cv.height);
+    logoData = cv.toDataURL("image/jpeg", 0.85);
+  } catch { logoData = ""; }
+  return logoData;
+}
+const nKg = n => Math.round(n || 0).toLocaleString("es-AR");
+const C = {verde:[31,74,48], banda:[220,232,214], sub:[243,241,232], subC:[228,236,221], tot:[246,231,193], linea:[214,210,196], texto:[20,35,26]};
+// cols: [{h, w, a}] — las columnas de kg van al final. groups: grupos(items). rowOf(it) → celdas sin kg; sumOf(it) → kg.
+async function informePdf({titulo, F, cols, kgCols, unidad, items, rowOf, sumOf, nota, archivo}){
+  await loadPdf();
+  const {jsPDF} = window.jspdf, pdf = new jsPDF({orientation:"landscape", unit:"mm", format:"a4"});
+  const W = pdf.internal.pageSize.getWidth(), M = 12, N = cols.length + kgCols.length, nk = kgCols.length;
+  pdf.setFillColor(...C.verde); pdf.rect(0, 0, W, 5, "F");
+  const lg = await logo(); if (lg) pdf.addImage(lg, "JPEG", M, 9, 23.5, 14);
+  const tx = lg ? M + 28 : M;
+  pdf.setTextColor(...C.texto); pdf.setFont("helvetica", "bold"); pdf.setFontSize(17); pdf.text(titulo, tx, 15);
+  pdf.setFont("helvetica", "normal"); pdf.setFontSize(9.5);
+  pdf.text("Antiguas Estancias Don Roberto S.A.", tx, 20.5);
+  pdf.text("Emitido el " + fmtDate(today()) + " por " + (me || ""), W - M, 15, {align:"right"});
+  pdf.text("Filtros: " + F.txt.split(" · ").join("   |   "), M, 29);
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(11); pdf.text("Detalle por campo y lote", M, 37);
+  const body = [], fmtRow = (label, kgs, fill) => [{content:label, colSpan:N - nk, styles:{fontStyle:"bold", fillColor:fill}}, ...kgs.map(v => ({content:nKg(v), styles:{fontStyle:"bold", fillColor:fill, halign:"right"}}))];
+  const add = (acc, it) => { const k = it.s.grano || "Sin grano", v = sumOf(it), a2 = acc[k] ||= kgCols.map(() => 0); v.forEach((n,i) => a2[i] += n || 0); };
+  const subs = (label, acc, fill) => Object.keys(acc).sort((p,q) => p.localeCompare(q, "es")).forEach(k => body.push(fmtRow(label + " · " + k, acc[k], fill)));
+  const tot = {};
+  const gs = grupos(items);
+  gs.forEach(c => {
+    const accC = {};
+    c.lotes.forEach(l => {
+      body.push([{content:c.n + "  ·  " + l.n + "   —   " + l.items.length + " " + (l.items.length === 1 ? unidad[0] : unidad[1]), colSpan:N, styles:{fontStyle:"bold", fillColor:C.banda}}]);
+      const accL = {};
+      l.items.forEach(it => { body.push([...rowOf(it), ...sumOf(it).map(v => ({content:v ? nKg(v) : "–", styles:{halign:"right"}}))]); add(accL, it); add(accC, it); add(tot, it); });
+      subs("Subtotal " + l.n, accL, C.sub);
+    });
+    if (gs.length > 1 || c.lotes.length > 1) subs("Subtotal campo " + c.n, accC, C.subC);
+  });
+  if (!items.length) body.push([{content:"Sin datos con este filtro.", colSpan:N}]);
+  else {
+    const ks = Object.keys(tot).sort((p,q) => p.localeCompare(q, "es"));
+    ks.forEach(k => body.push(fmtRow("Total " + k, tot[k], C.tot)));
+    if (ks.length > 1) body.push(fmtRow("Total general (todos los granos)", kgCols.map((_, i) => ks.reduce((t,k) => t + tot[k][i], 0)), C.tot));
+  }
+  const colStyles = {}; [...cols, ...kgCols].forEach((c2, i) => colStyles[i] = {cellWidth: c2.w || "auto", halign: c2.a || (i >= cols.length ? "right" : "left")});
+  window.autoTable(pdf, {
+    startY:40, margin:{left:M, right:M, top:14, bottom:14}, theme:"grid",
+    head:[[...cols, ...kgCols].map((c2, i) => ({content:c2.h, styles:{halign: i >= cols.length ? "right" : (c2.a || "left")}}))],
+    body, columnStyles:colStyles,
+    styles:{font:"helvetica", fontSize:8.5, cellPadding:1.8, textColor:C.texto, lineColor:C.linea, lineWidth:0.15, overflow:"linebreak"},
+    headStyles:{fillColor:C.verde, textColor:255, fontStyle:"bold", lineColor:C.verde},
+    showHead:"everyPage", rowPageBreak:"avoid"
+  });
+  let y = pdf.lastAutoTable.finalY + 6;
+  if (nota) { const lines = pdf.splitTextToSize(nota, W - 2 * M); if (y + lines.length * 4 > pdf.internal.pageSize.getHeight() - 14) { pdf.addPage(); y = 16; } pdf.setFont("helvetica", "italic"); pdf.setFontSize(8); pdf.setTextColor(90, 105, 95); pdf.text(lines, M, y); }
+  const n = pdf.getNumberOfPages(), H = pdf.internal.pageSize.getHeight();
+  for (let i = 1; i <= n; i++) { pdf.setPage(i); pdf.setFont("helvetica", "normal"); pdf.setFontSize(8); pdf.setTextColor(110, 120, 112); pdf.text("Página " + i + " de " + n, W - M, H - 7, {align:"right"}); pdf.text(titulo + " · " + fmtDate(today()), M, H - 7); }
+  await saveFile(pdf.output("blob"), archivo, "application/pdf");
+}
+async function conPdf(btn, fn){
+  const t = btn.textContent; btn.disabled = true; btn.textContent = "Generando…"; $("pdfErr").classList.add("hide");
+  try { await fn(); } catch (e) { console.error(e); $("pdfErr").textContent = "No se pudo generar el PDF. Si estás sin señal, abrí la app una vez con conexión y volvé a intentar."; $("pdfErr").classList.remove("hide"); }
+  btn.disabled = false; btn.textContent = t;
+}
+const silosItems = F => F.list.map(s => ({s})).sort((p,q) => (parseId(p.s.codigo)?.n || 0) - (parseId(q.s.codigo)?.n || 0) || campOf(p.s).localeCompare(campOf(q.s)));
+const movKgs = m => { const k = m.kg || 0; return [m.tipo === "alimentacion" ? k : 0, m.tipo === "venta" ? k : 0, m.tipo === "baja" ? k : 0, k]; };
+function movItems(F){
+  const ids = new Map(F.list.map(s => [s.codigo, s]));
+  return movs.filter(m => ids.has(m.siloId) && !m.anulado).map(m => ({m, s: ids.get(m.siloId)})).sort((p,q) => (p.m.fecha||"").localeCompare(q.m.fecha||"") || (p.m.creadoEn||0) - (q.m.creadoEn||0));
+}
+$("bPdfS").addEventListener("click", e => conPdf(e.currentTarget, () => {
+  const F = filtro();
+  return informePdf({titulo:"Informe de silo bolsas", F, unidad:["silo bolsa", "silo bolsas"], items:silosItems(F),
+    cols:[{h:"Número", w:22}, {h:"Campaña", w:20}, {h:"Grano", w:30}, {h:"Embolsado el", w:25}, {h:"Contratista"}, {h:"Estado", w:20}, {h:"Humedad %", w:21, a:"right"}],
+    kgCols:[{h:"Kg embolsados", w:30}, {h:"Kg en stock", w:30}],
+    rowOf:({s}) => [lbl(s.codigo), campOf(s), s.grano || "", fmtDate(s.fechaEmbolsado), s.embolsador || "", s.estado === "baja" ? "Baja" : "Activo", s.calidad?.humedad != null ? String(s.calidad.humedad).replace(".", ",") : "–"],
+    sumOf:({s}) => [s.kgInicial || 0, restante(s)],
+    nota:"Kg en stock: lo que queda en la bolsa después de los movimientos registrados; los silo bolsas dados de baja figuran con 0.",
+    archivo:"silo-bolsas-" + fileTag(F) + "-" + today() + ".pdf"});
+}));
+$("bPdfM").addEventListener("click", e => conPdf(e.currentTarget, () => {
+  const F = filtro();
+  const det = m => m.tipo === "alimentacion" ? [m.destino, m.destinoDetalle].filter(Boolean).join(" · ") : m.tipo === "venta" ? [m.comprador, m.cartaPorte && "CP " + m.cartaPorte].filter(Boolean).join(" · ") : (m.motivo || "");
+  return informePdf({titulo:"Informe de movimientos", F, unidad:["movimiento", "movimientos"], items:movItems(F),
+    cols:[{h:"Fecha", w:21}, {h:"Número", w:20}, {h:"Tipo", w:24}, {h:"Grano", w:26}, {h:"Destino / comprador / motivo"}],
+    kgCols:[{h:"Kg alimentación", w:28}, {h:"Kg venta", w:24}, {h:"Kg dif. al cierre", w:28}, {h:"Kg total", w:24}],
+    rowOf:({m, s}) => [fmtDate(m.fecha), lbl(m.siloId), TIPOS[m.tipo] || m.tipo, s.grano || "", det(m) + (m.cierra && m.tipo !== "baja" ? " (cierra la bolsa)" : "")],
+    sumOf:({m}) => movKgs(m),
+    nota:"No se incluyen los movimientos anulados. Kg dif. al cierre: diferencia registrada al dar de baja la bolsa.",
+    archivo:"movimientos-" + fileTag(F) + "-" + today() + ".pdf"});
+}));
 $("bExpS").addEventListener("click", () => {
   const F = filtro();
   const head = ["Campo","Lote","Número","Campaña","Estado","Grano","Kg embolsados","Kg en stock","Fecha embolsado","Contratista","Latitud","Longitud","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"];

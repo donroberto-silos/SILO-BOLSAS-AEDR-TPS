@@ -127,8 +127,12 @@
     <h2 style="font-size:30px;margin:6px 0">Movimientos</h2>
     <div class="card"><div class="row"><select id="fTipo" style="flex:0 1 220px"><option value="">Todos los tipos</option><option value="alimentacion">Alimentación</option><option value="venta">Venta</option><option value="baja">Baja</option></select><span class="mut" id="histSum"></span></div>
     <div class="hist" id="histAll"></div></div>
-    <div class="card"><h3>Respaldo en planilla</h3><p class="mut">Descarga los datos en archivos que abren con Excel o Google Sheets, agrupados por campo y lote, con subtotales y totales de kg por grano. Se exporta lo que esté elegido en los filtros del Inicio: <b id="expFilt"></b>.</p>
-      <div class="row"><button class="pri" type="button" id="bExpS">Exportar silo bolsas</button><button class="ghost" type="button" id="bExpM">Exportar movimientos</button></div></div>
+    <div class="card"><h3>Respaldo en planilla</h3><p class="mut">Informes agrupados por campo y lote, con subtotales y totales de kg por grano. Se exporta lo que esté elegido en los filtros del Inicio: <b id="expFilt"></b>.</p>
+      <h3 style="font-size:16px;margin-top:10px">Informe en PDF (para ver o imprimir)</h3>
+      <div class="row" style="margin-top:6px"><button class="pri" type="button" id="bPdfS">PDF de silo bolsas</button><button class="pri" type="button" id="bPdfM">PDF de movimientos</button></div>
+      <h3 style="font-size:16px;margin-top:14px">Planilla (para Excel o respaldo)</h3>
+      <div class="row" style="margin-top:6px"><button class="ghost" type="button" id="bExpS">Planilla de silo bolsas</button><button class="ghost" type="button" id="bExpM">Planilla de movimientos</button></div>
+      <div id="pdfErr" class="note err hide"></div></div>
   </section>
 
   <section id="v-cosecha" class="hide">

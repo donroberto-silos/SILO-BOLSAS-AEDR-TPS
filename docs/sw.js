@@ -1,9 +1,9 @@
 // Guarda la app en el teléfono para que abra al instante, con o sin señal.
 // Cada versión publicada cambia CACHE: el teléfono la baja completa por detrás y la usa en la próxima apertura.
 // Los datos (silos y movimientos) los maneja Firestore aparte, con su propia copia local.
-const CACHE = "silobolsas-v17";
+const CACHE = "silobolsas-v18";
 const SHELL = ["./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
-  "vendor/firebase.js", 
+  "vendor/firebase.js", "vendor/jspdf.umd.min.js", "vendor/jspdf.plugin.autotable.min.js", 
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/logo.png",
   "fonts/inter-latin-400-normal.woff2", "fonts/inter-latin-500-normal.woff2", "fonts/inter-latin-600-normal.woff2",
   "fonts/outfit-latin-500-normal.woff2", "fonts/outfit-latin-600-normal.woff2", "fonts/outfit-latin-700-normal.woff2"];
