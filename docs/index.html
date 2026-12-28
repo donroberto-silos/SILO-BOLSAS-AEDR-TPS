@@ -166,6 +166,11 @@
       <p>Si dos personas sin señal cargan el mismo número, al volver la señal se guarda solo el primero y la app avisa al segundo para que lo revise.</p>
       <h3 style="margin-top:12px">Campo, lote y contratista</h3>
       <p>La app sugiere los nombres ya cargados. Si escribís uno igual con otras mayúsculas o sin acento, usa el que ya existe para que no queden duplicados.</p>
+      <div class="w" style="margin:14px 0;padding:12px;border:1px solid var(--red);border-radius:12px">
+        <h3>Borrar datos de prueba</h3>
+        <p class="mut">Elimina todos los silo bolsas, movimientos, registros de cosecha y hectáreas de todas las campañas. No se puede deshacer. Conviene exportar las planillas antes.</p>
+        <button class="dang" type="button" id="bWipe">Borrar todos los datos</button>
+      </div>
       <button class="ghost" type="button" id="bLogout">Cerrar sesión</button>
     </div>
   </section>
@@ -182,7 +187,7 @@
   </div>
   <div id="avInfo" class="mut"></div>
   <div id="avErr" class="note err hide"></div>
-  <div class="row"><button class="pri" type="submit">Guardar</button><button class="ghost" type="button" id="avCancel">Cancelar</button></div>
+  <div class="row"><button class="pri" type="submit">Guardar</button><button class="dang" type="button" id="avBorrar">Eliminar</button><button class="ghost" type="button" id="avCancel">Cancelar</button></div>
 </form></dialog>
 
 <dialog id="dCode"><form method="dialog" id="fCode">
@@ -217,7 +222,7 @@
   <label>Observaciones<textarea id="mObs"></textarea></label>
   <label id="mFixRow" class="hide">Motivo de la corrección o anulación<input id="mFix" placeholder="Ej.: se cargaron mal los kilos"></label>
   <div id="mErr" class="note err hide"></div>
-  <div class="row"><button class="pri" type="submit" id="mSave">Guardar movimiento</button><button class="dang hide" type="button" id="mAnular">Anular</button><button class="ghost" type="button" id="mCancel">Cancelar</button></div>
+  <div class="row"><button class="pri" type="submit" id="mSave">Guardar movimiento</button><button class="dang hide" type="button" id="mAnular">Anular</button><button class="dang hide" type="button" id="mBorrar">Eliminar</button><button class="ghost" type="button" id="mCancel">Cancelar</button></div>
 </form></dialog>
 
 <script type="module" src="app.js"></script>

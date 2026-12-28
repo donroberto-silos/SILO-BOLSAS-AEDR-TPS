@@ -206,6 +206,17 @@ function fillAv(grano){
 }
 $("avGrano").addEventListener("change", () => fillAv($("avGrano").value));
 $("avCancel").addEventListener("click", () => $("dAv").close());
+$("avBorrar").addEventListener("click", () => {
+  const grano = $("avGrano").value; if (!grano || !avances[avCtx.camp]?.[grano]) { $("dAv").close(); return; }
+  if (!confirm("¿Eliminar las hectáreas cargadas de " + grano + " en la campaña " + avCtx.camp + "?")) return;
+  const b = writeBatch(fs); b.set(doc(fs, "avances", campId(avCtx.camp)), {campana:avCtx.camp, granos:{[grano]: null}}, {merge:true}); commit(b); $("dAv").close();
+});
+$("bWipe").addEventListener("click", () => {
+  const n = silos.size, nm = movs.length, nc = cosechas.length;
+  if (prompt("Se van a eliminar " + n + " silo bolsas, " + nm + " movimientos y " + nc + " registros de cosecha, más las hectáreas cargadas. No se puede deshacer.\n\nPara confirmar escribí BORRAR") !== "BORRAR") return;
+  borrarDocs([...[...silos.keys()].map(id => ["silos", id]), ...movs.map(m => ["movimientos", m.id]), ...cosechas.map(x => ["cosechas", x.id]), ...Object.keys(avances).map(c => ["avances", campId(c)])]);
+  location.hash = "inicio";
+});
 $("fAv").addEventListener("submit", e => {
   e.preventDefault();
   const num = id => $(id).value === "" ? null : +String($(id).value).replace(",", "."), err = m => { $("avErr").textContent = m; $("avErr").classList.remove("hide"); };
@@ -318,11 +329,20 @@ function renderSilo(){
     + '<div><span>Daño / extraños</span><b>' + (c.dano != null ? esc(c.dano) + " %" : "–") + '</b></div>'
     + '</div>' + (c.obs ? '<p>' + esc(c.obs) + '</p>' : "")
     + '<p class="mut">Registrado' + (s.creadoPor ? " por " + esc(s.creadoPor) : "") + (s.creadoEn ? " el " + new Date(s.creadoEn).toLocaleDateString("es-AR") : "") + (baja && s.fechaBaja ? ' · baja el ' + fmtDate(s.fechaBaja) + ' (' + esc(s.motivoBaja || "") + ')' : "") + '</p>'
-    + '<button class="ghost w" id="bEdit" type="button">Corregir datos</button></div>'
+    + '<div class="row"><button class="ghost w" id="bEdit" type="button">Corregir datos</button><button class="dang w" id="bDelS" type="button">Eliminar silo bolsa</button></div></div>'
     + '<div class="card"><h3>Movimientos</h3><div class="hist">' + (list.length ? list.map(m => movHtml(m)).join("") : '<p class="mut">Sin movimientos todavía.</p>') + '</div></div>'
   el.querySelectorAll("[data-mov]").forEach(b => b.addEventListener("click", () => openMov(b.dataset.mov)));
   el.querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => openMov(null, movs.find(m => m.id === b.dataset.fix))));
   $("bEdit").addEventListener("click", () => startEdit(s));
+  $("bDelS").addEventListener("click", () => {
+    const ms = movs.filter(m => m.siloId === s.codigo);
+    if (!confirm("¿Eliminar el silo bolsa " + lblFull(s.codigo) + (ms.length ? " y sus " + ms.length + " movimientos" : "") + "? No se puede deshacer.")) return;
+    borrarDocs([["silos", s.codigo], ...ms.map(m => ["movimientos", m.id])]); location.hash = "inicio";
+  });
+}
+// Borra documentos en tandas (Firestore admite hasta 500 operaciones por tanda).
+function borrarDocs(refs){
+  for (let i = 0; i < refs.length; i += 400) { const b = writeBatch(fs); refs.slice(i, i + 400).forEach(([c, id]) => b.delete(doc(fs, c, id))); commit(b); }
 }
 
 
@@ -485,7 +505,7 @@ function openMov(t, fix){
   const s = silos.get(current); if (!s) return;
   corrigiendo = fix || null;
   $("fMov").reset(); $("mFecha").value = today(); $("mErr").classList.add("hide");
-  $("mFixRow").classList.toggle("hide", !fix); $("mAnular").classList.toggle("hide", !fix);
+  $("mFixRow").classList.toggle("hide", !fix); $("mAnular").classList.toggle("hide", !fix); $("mBorrar").classList.toggle("hide", !fix);
   $("mSave").textContent = fix ? "Guardar corrección" : "Guardar movimiento";
   if (fix) {
     t = fix.tipo; $("mKg").value = fix.kg || ""; $("mFecha").value = fix.fecha || today(); $("mObs").value = fix.obs || "";
@@ -510,6 +530,14 @@ function anular(b, m, motivo){
   movs.filter(x => !x.anulado && x.auto && x.siloId === m.siloId && (m.grupo ? x.grupo === m.grupo : x.creadoEn === (m.creadoEn||0) + 1)).forEach(x => b.update(doc(fs, "movimientos", x.id), mark));
 }
 function reabrir(b, s){ b.update(doc(fs, "silos", s.codigo), {estado:"activo", fechaBaja:null, motivoBaja:null}); }
+$("mBorrar").addEventListener("click", () => {
+  const s = silos.get(current), m = corrigiendo; if (!m) return;
+  if (!confirm("¿Eliminar este movimiento? No queda registro. No se puede deshacer.")) return;
+  const b = writeBatch(fs); b.delete(doc(fs, "movimientos", m.id));
+  movs.filter(x => x.auto && x.siloId === m.siloId && x.id !== m.id && (m.grupo ? x.grupo === m.grupo : x.creadoEn === (m.creadoEn||0) + 1)).forEach(x => b.delete(doc(fs, "movimientos", x.id)));
+  if (m.cierra && s.estado === "baja") reabrir(b, s);
+  commit(b); $("dMov").close();
+});
 $("mAnular").addEventListener("click", () => {
   const s = silos.get(current), m = corrigiendo, why = $("mFix").value.trim();
   if (!why) { $("mErr").textContent = "Escribí el motivo de la anulación."; $("mErr").classList.remove("hide"); return; }

@@ -16,22 +16,22 @@ service cloud.firestore {
       allow read: if empresa();
       allow write: if false;
     }
-    // Silo bolsas: todos los de la empresa ven; solo el editor carga y corrige. Nadie borra.
+    // Silo bolsas: todos los de la empresa ven; solo el editor carga, corrige y elimina (etapa de prueba).
     // Un alta nunca pisa a otra con el mismo número: las correcciones conservan la fecha de alta original.
     match /silos/{id} {
       allow read: if empresa();
       allow create: if editor();
       allow update: if editor() && request.resource.data.get('creadoEn', null) == resource.data.get('creadoEn', null);
-      allow delete: if false;
+      allow delete: if editor();
     }
-    // Movimientos: no se borran ni se editan; el editor solo puede anularlos (queda quién y por qué).
+    // Movimientos: no se editan; el editor puede anularlos (queda quién y por qué) o eliminarlos (etapa de prueba).
     match /movimientos/{id} {
       allow read: if empresa();
       allow create: if editor();
       allow update: if editor()
         && resource.data.get('anulado', false) != true
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['anulado', 'anuladoPor', 'anuladoEn', 'motivoAnulacion']);
-      allow delete: if false;
+      allow delete: if editor();
     }
     // Cosecha: registros por campo, lote y grano (Ha y kg). Solo el editor carga, corrige o elimina.
     match /cosechas/{id} {
