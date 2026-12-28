@@ -111,3 +111,7 @@ body.ro .w{display:none!important}
 .filt select{flex:1 1 160px;background:#fff;color:#14231a;border:0}
 .hh{font-size:17px;margin:4px 0 6px;color:#fff}.hh span{font:400 13px Inter,sans-serif;opacity:.8}
 .bar .tn{font:700 16px Outfit,sans-serif;color:var(--wheat);text-align:right}
+.cosT{display:grid;grid-template-columns:1fr auto auto;gap:4px 14px;font-size:15px}.cosT b{font-weight:600}.cosT .h{font-size:13px;color:var(--mut,#5b6b60)}
+.cosG{border-top:1px solid var(--line);padding:10px 0}.cosG:first-child{border-top:0}
+.cosR{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:6px 0;font-size:15px}
+.cosR .link{color:var(--field);font-weight:600}

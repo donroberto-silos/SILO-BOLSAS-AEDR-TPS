@@ -33,7 +33,12 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['anulado', 'anuladoPor', 'anuladoEn', 'motivoAnulacion']);
       allow delete: if false;
     }
-    // Hectáreas sembradas y cosechadas por campaña.
+    // Cosecha: registros por campo, lote y grano (Ha y kg). Solo el editor carga, corrige o elimina.
+    match /cosechas/{id} {
+      allow read: if empresa();
+      allow create, update, delete: if editor();
+    }
+    // Hectáreas sembradas por grano y campaña.
     match /avances/{id} {
       allow read: if empresa();
       allow write: if editor();

@@ -32,7 +32,7 @@
     <img class="logo" src="icons/logo.png" alt="Antiguas Estancias Don Roberto S.A." width="600" height="358">
     <div class="me"><b>Silo Bolsas</b><div id="who" class="sync"></div><div id="rol" class="sync" style="font-weight:600"></div><div id="sync" class="sync"></div></div>
   </div>
-  <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#historial" id="n-historial">Movimientos</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
+  <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#historial" id="n-historial">Movimientos</a><a href="#cosecha" id="n-cosecha">Cosecha</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
 </div></header>
 <main class="wrap">
   <div id="conn" class="note hide"></div>
@@ -51,6 +51,7 @@
       <div class="row filt">
         <select id="fCampo" aria-label="Campo"></select>
         <select id="fLote" aria-label="Lote"></select>
+        <select id="fEmbol" aria-label="Contratista"></select>
       </div>
       <div class="stats">
         <div class="stat"><b id="sAlta">–</b><span>Dados de alta</span></div>
@@ -128,6 +129,29 @@
     <div class="hist" id="histAll"></div></div>
     <div class="card"><h3>Respaldo en planilla</h3><p class="mut">Descarga los datos en archivos que abren con Excel o Google Sheets, agrupados por campo y lote, con subtotales y totales de kg por grano. Se exporta lo que esté elegido en los filtros del Inicio: <b id="expFilt"></b>.</p>
       <div class="row"><button class="pri" type="button" id="bExpS">Exportar silo bolsas</button><button class="ghost" type="button" id="bExpM">Exportar movimientos</button></div></div>
+  </section>
+
+  <section id="v-cosecha" class="hide">
+    <div class="row" style="justify-content:space-between;margin:6px 0">
+      <h2 style="font-size:30px;margin:0">Cosecha</h2>
+      <select id="cosCamp" aria-label="Campaña" style="flex:0 1 220px;font-weight:600"></select>
+    </div>
+    <div class="card w"><form id="fCos" novalidate>
+      <h3 id="cosTitle">Cargar cosecha</h3>
+      <div class="grid2" style="margin-top:10px">
+        <label>Campo<input id="cosCampo" list="campoList" placeholder="Nombre del campo" autocomplete="off" required></label>
+        <label>Lote<input id="cosLote" list="cosLoteList" placeholder="Ej.: Lote 7" autocomplete="off" required></label>
+        <label>Grano<select id="cosGrano" required><option value="">Elegir…</option><option>Maíz</option><option>Soja</option><option>Trigo</option><option>Sorgo</option><option>Girasol</option><option>Cebada</option><option>Avena</option><option>Silaje de maíz</option><option>Silaje de sorgo</option><option>Grano húmedo de maíz</option><option>Otro</option></select></label>
+        <label>Fecha de cosecha<input id="cosFecha" type="date" required></label>
+        <label>Hectáreas cosechadas<input id="cosHas" type="number" inputmode="decimal" min="0" step="0.1" placeholder="85" required></label>
+        <label>Kg obtenidos<input id="cosKg" type="number" inputmode="numeric" min="0" step="1" placeholder="680000" required></label>
+      </div>
+      <datalist id="cosLoteList"></datalist>
+      <div id="cosErr" class="note err hide"></div>
+      <div class="row" style="margin-top:12px"><button class="pri" type="submit" id="cosSave">Guardar cosecha</button><button class="ghost hide" type="button" id="cosCancel">Cancelar corrección</button></div>
+    </form></div>
+    <div class="card"><h3>Totales de la campaña</h3><div id="cosTot"></div></div>
+    <div class="card"><h3>Registros por campo y lote</h3><div id="cosList"></div></div>
   </section>
 
   <section id="v-ayuda" class="hide">
