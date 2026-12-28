@@ -75,9 +75,12 @@
     <h2 style="font-size:30px;margin:6px 0 4px" id="formTitle">Nuevo silo bolsa</h2>
     <p class="mut" style="margin:0" id="formSub">Al guardar se genera el código único, el QR y la etiqueta.</p>
     <form id="fSilo" class="card" novalidate>
-      <div id="numRow"><h3>Número del silo bolsa</h3>
-        <div class="row" style="margin-top:10px;align-items:center"><input id="num" type="number" inputmode="numeric" min="1" step="1" style="flex:0 1 140px;font:700 24px ui-monospace,monospace"><span style="font:700 24px ui-monospace,monospace">-DR</span></div>
-        <p class="mut" id="numHint"></p></div>
+      <h3>Número del silo bolsa</h3>
+      <div class="grid2" style="margin-top:10px">
+        <label>Campaña<select id="campana"></select></label>
+        <div id="numRow"><label>Número pintado</label><div class="row" style="align-items:center;margin-top:4px"><input id="num" type="number" inputmode="numeric" min="1" step="1" style="flex:0 1 140px;font:700 24px ui-monospace,monospace"><span style="font:700 24px ui-monospace,monospace">-DR</span></div></div>
+      </div>
+      <p class="mut" id="numHint"></p>
       <h3>Ubicación</h3>
       <div class="row" style="margin-top:10px"><button class="pri" type="button" id="bGps">Tomar mi ubicación (GPS)</button></div>
       <div style="margin-top:10px">
@@ -104,7 +107,6 @@
       <h3 style="margin-top:14px">Embolsado</h3>
       <div class="grid2" style="margin-top:10px">
         <label>Fecha de embolsado<input id="fecha" type="date" required></label>
-        <label>Campaña<select id="campana"></select></label>
         <label>Contratista (quién embolsó)<input id="embol" list="embolList" placeholder="Nombre o contratista" required></label>
       </div>
       <datalist id="embolList"></datalist><datalist id="campoList"></datalist><datalist id="loteList"></datalist>
@@ -131,7 +133,7 @@
       <h3 style="margin-top:12px">Sin señal en el campo</h3>
       <p>La app guarda todo en el teléfono y lo sube sola cuando vuelve la señal. Arriba a la derecha se ve si hay cambios pendientes de sincronizar.</p>
       <h3 style="margin-top:12px">El número de cada silo bolsa</h3>
-      <p>Cada bolsón lleva pintado con aerosol un número correlativo con el sufijo DR, por ejemplo <span class="code">0001-DR</span>. Al tocar “Alta”, la app propone el siguiente al último cargado. Para buscar uno alcanza con escribir el número (ej. 25).</p>
+      <p>Cada bolsón lleva pintado con aerosol un número correlativo con el sufijo DR, por ejemplo <span class="code">0001-DR</span>. La numeración vuelve a 0001 en cada campaña. Al tocar “Alta”, la app propone el siguiente al último cargado en la campaña elegida. Para buscar uno, elegís la campaña y escribís el número (ej. 25).</p>
       <p>Si dos personas sin señal cargan el mismo número, al volver la señal se guarda solo el primero y la app avisa al segundo para que lo revise.</p>
       <h3 style="margin-top:12px">Campo, lote y contratista</h3>
       <p>La app sugiere los nombres ya cargados. Si escribís uno igual con otras mayúsculas o sin acento, usa el que ya existe para que no queden duplicados.</p>
@@ -156,6 +158,7 @@
 
 <dialog id="dCode"><form method="dialog" id="fCode">
   <h3>Buscar silo bolsa</h3>
+  <label>Campaña<select id="codeCamp"></select></label>
   <label>Número pintado en el bolsón<input id="codeIn" autocomplete="off" autocapitalize="characters" inputmode="text" placeholder="0001-DR" style="font:700 22px ui-monospace,monospace;letter-spacing:.06em"></label>
   <div id="codeErr" class="note err hide"></div>
   <div class="row"><button class="pri" type="submit">Buscar</button><button class="ghost" type="button" id="codeCancel">Cancelar</button></div>

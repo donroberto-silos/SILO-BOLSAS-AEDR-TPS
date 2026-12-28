@@ -18,15 +18,19 @@ let current = null, movTipo = "alimentacion", editing = null, presetCode = null,
 /* ---------- códigos ---------- */
 // Código pintado en el bolsón: número correlativo de 4 dígitos + "-DR" (ej. 0001-DR).
 // Los silos de prueba con códigos viejos "SB-XXXXX-X" se siguen pudiendo consultar.
+// La numeración vuelve a 0001 en cada campaña: el documento se identifica con campaña + número
+// (ej. "2026-27_0001-DR") y en pantalla se muestra "0001-DR".
 const drCode = n => String(n).padStart(4, "0") + "-DR";
-const drNum = c => { const m = /^(\d+)-DR$/.exec(c || ""); return m ? +m[1] : null; };
-const nextNum = () => Math.max(0, ...[...silos.keys()].map(drNum).filter(n => n != null)) + 1;
-function normCode(raw){
+const sid = (camp, n) => camp.replace("/", "-") + "_" + drCode(n);
+function parseId(id){ const m = /^(\d{4})-(\d{2})_(\d+)-DR$/.exec(id || ""); return m ? {camp: m[1] + "/" + m[2], n: +m[3]} : null; }
+const lbl = id => { const p = parseId(id); return p ? drCode(p.n) : id; };
+const lblFull = id => { const p = parseId(id); return p ? drCode(p.n) + " · " + p.camp : id; };
+const nextNum = camp => Math.max(0, ...[...silos.keys()].map(parseId).filter(p => p && p.camp === camp).map(p => p.n)) + 1;
+function normCode(raw, camp){
   const t = String(raw || "").toUpperCase().trim();
-  const old = t.match(/^SB-?([0-9A-Z]{5})-?([0-9A-Z])$/);
-  if (old) return {ok:true, code:"SB-" + old[1] + "-" + old[2]};
+  if (parseId(t)) return {ok:true, code:t};
   const m = t.match(/^0*(\d{1,6})\s*-?\s*(DR)?$/);
-  if (m && +m[1] > 0) return {ok:true, code:drCode(+m[1])};
+  if (m && +m[1] > 0 && camp) return {ok:true, code:sid(camp, +m[1])};
   return {ok:false, msg:"Escribí el número del silo bolsa, por ejemplo 0001-DR o simplemente 1."};
 }
 // Nombres escritos a mano (campo, lote, contratista): si ya existe uno igual salvo mayúsculas,
@@ -82,11 +86,11 @@ const VIEWS = ["inicio","nuevo","silo","historial","ayuda"];
 function route(){
   const h = decodeURIComponent(location.hash.slice(1));
   let v = "inicio";
-  if (VIEWS.includes(h)) v = h; else if (h && normCode(h).ok) v = "silo";
+  if (VIEWS.includes(h)) v = h; else if (parseId(h)) v = "silo";
   VIEWS.forEach(x => $("v-" + x).classList.toggle("hide", x !== v));
   ["inicio","historial","ayuda"].forEach(x => $("n-" + x).classList.toggle("on", x === v));
   if (v !== "nuevo") { editing = null; presetCode = null; }
-  if (v === "silo") { const r = normCode(h); current = r.code; renderSilo(); }
+  if (v === "silo") { current = h; renderSilo(); }
   if (v === "nuevo" && !editing) resetForm();
   if (v === "historial") renderHist();
   window.scrollTo(0,0);
@@ -126,7 +130,7 @@ function renderHome(){
     .sort((a,b) => (b.fechaEmbolsado||"").localeCompare(a.fechaEmbolsado||""));
   $("list").innerHTML = !loaded ? '<p class="mut">Cargando…</p>' : rows.length ? rows.map(s => {
     const r = restante(s);
-    return '<a class="item" href="#' + esc(s.codigo) + '"><span class="tag' + (s.estado === "baja" ? " baja" : "") + '">' + esc(s.grano) + '</span><div><div class="code">' + esc(s.codigo) + '</div><div class="mut">' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + ' · ' + fmtDate(s.fechaEmbolsado) + '</div></div><div style="text-align:right"><b>' + (s.estado === "baja" ? "Baja" : fmtKg(r)) + '</b><div class="mut">de ' + fmtKg(s.kgInicial) + '</div></div></a>';
+    return '<a class="item" href="#' + esc(s.codigo) + '"><span class="tag' + (s.estado === "baja" ? " baja" : "") + '">' + esc(s.grano) + '</span><div><div class="code">' + esc(lbl(s.codigo)) + (camp === "*" ? ' <span class="mut" style="font:400 13px Inter,sans-serif">' + esc(campOf(s)) + '</span>' : '') + '</div><div class="mut">' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + ' · ' + fmtDate(s.fechaEmbolsado) + '</div></div><div style="text-align:right"><b>' + (s.estado === "baja" ? "Baja" : fmtKg(r)) + '</b><div class="mut">de ' + fmtKg(s.kgInicial) + '</div></div></a>';
   }).join("") : '<p class="mut">' + (all.length ? "No hay silo bolsas con ese filtro." : "Todavía no hay silo bolsas cargados. Tocá “Alta” para cargar el primero.") + '</p>';
   fillLists();
 }
@@ -169,13 +173,13 @@ $("fAv").addEventListener("submit", e => {
 });
 
 function movHtml(m, withSilo){
-  if (m.anulado) return '<div class="anul"><div class="row" style="justify-content:space-between"><s>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</s><span class="mut">' + fmtDate(m.fecha) + '</span></div><div class="mut">Anulado' + (m.anuladoPor ? " por " + esc(m.anuladoPor) : "") + (m.motivoAnulacion ? ": " + esc(m.motivoAnulacion) : "") + '</div>' + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(m.siloId) + '</a></div>' : "") + '</div>';
+  if (m.anulado) return '<div class="anul"><div class="row" style="justify-content:space-between"><s>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</s><span class="mut">' + fmtDate(m.fecha) + '</span></div><div class="mut">Anulado' + (m.anuladoPor ? " por " + esc(m.anuladoPor) : "") + (m.motivoAnulacion ? ": " + esc(m.motivoAnulacion) : "") + '</div>' + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(lblFull(m.siloId)) + '</a></div>' : "") + '</div>';
   const det = m.tipo === "alimentacion" ? esc(m.destino) + (m.destinoDetalle ? " · " + esc(m.destinoDetalle) : "")
     : m.tipo === "venta" ? esc(m.comprador || "Comprador sin dato") + (m.cartaPorte ? " · CP " + esc(m.cartaPorte) : "") + (m.precio ? " · " + esc(m.precio) : "")
     : esc(m.motivo) + (m.kg ? " · diferencia " + fmtKg(m.kg) : "");
   return '<div class="' + (m.tipo === "baja" ? "b" : "") + '"><div class="row" style="justify-content:space-between"><b>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</b><span class="mut">' + fmtDate(m.fecha) + '</span></div>'
     + '<div>' + det + (m.cierra && m.tipo !== "baja" ? " · <b>cierra la bolsa</b>" : "") + '</div>'
-    + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(m.siloId) + '</a></div>' : "")
+    + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(lblFull(m.siloId)) + '</a></div>' : "")
     + (m.obs ? '<div class="mut">' + esc(m.obs) + '</div>' : "")
     + (m.usuario ? '<div class="mut">Cargó: ' + esc(m.usuario) + (m.reemplazaA ? " · corrección" : "") + '</div>' : "")
     + (!withSilo && !m.auto ? '<button class="ghost" type="button" data-fix="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;margin-top:6px;font-size:14px">Corregir o anular</button>' : "") + '</div>';
@@ -185,15 +189,15 @@ function renderSilo(){
   const el = $("v-silo"); if (!current) return;
   const s = silos.get(current);
   if (!s) {
-    const canAlta = drNum(current) != null;
-    el.innerHTML = !loaded ? '<p class="mut">Cargando ' + esc(current) + '…</p>'
-      : '<div class="card"><h2>No hay ningún silo bolsa ' + esc(current) + '</h2><p class="mut">' + (canAlta ? "Ese número todavía no fue cargado." : "Revisá el código.") + '</p><div class="row">' + (canAlta ? '<button class="pri" id="bClaim" type="button">Dar de alta el ' + esc(current) + '</button>' : '') + '<a class="btn ghost" href="#inicio">Volver</a></div></div>';
+    const canAlta = !!parseId(current);
+    el.innerHTML = !loaded ? '<p class="mut">Cargando ' + esc(lblFull(current)) + '…</p>'
+      : '<div class="card"><h2>No hay ningún silo bolsa ' + esc(lblFull(current)) + '</h2><p class="mut">' + (canAlta ? "Ese número todavía no fue cargado en esa campaña." : "Revisá el código.") + '</p><div class="row">' + (canAlta ? '<button class="pri" id="bClaim" type="button">Dar de alta el ' + esc(lbl(current)) + '</button>' : '') + '<a class="btn ghost" href="#inicio">Volver</a></div></div>';
     $("bClaim")?.addEventListener("click", () => { presetCode = current; location.hash = "nuevo"; resetForm(); });
     return;
   }
   const r = restante(s), pct = s.kgInicial ? r / s.kgInicial * 100 : 0, list = movsOf(s.codigo), baja = s.estado === "baja", c = s.calidad || {};
   el.innerHTML = '<div class="hero"><div class="row" style="justify-content:space-between"><span class="tag' + (baja ? " baja" : "") + '" style="' + (baja ? "" : "background:var(--wheat);color:var(--wheatInk)") + '">' + (baja ? "Dado de baja" : "Activo") + '</span><a href="#inicio" class="btn sec" style="min-height:40px">← Inicio</a></div>'
-    + '<div><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(s.codigo) + '</div><div style="opacity:.85">' + esc(s.grano) + ' · ' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + '</div></div>'
+    + '<div><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(lbl(s.codigo)) + '</div><div style="opacity:.85">Campaña ' + esc(campOf(s)) + ' · ' + esc(s.grano) + ' · ' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + '</div></div>'
     + '<div><div class="big" style="color:var(--wheat)">' + fmtKg(r) + '</div><div style="opacity:.85">quedan de ' + fmtKg(s.kgInicial) + ' embolsados</div><div class="meter" style="margin-top:8px;background:rgba(255,255,255,.2)"><i style="width:' + pct.toFixed(1) + '%;background:var(--wheat)"></i></div></div>'
     + (baja ? '' : '<div class="acts"><button class="pri" data-mov="alimentacion" type="button">Extraer para alimentación</button><button class="sec" data-mov="venta" type="button">Registrar venta</button><button class="sec" data-mov="baja" type="button">Dar de baja</button></div>')
     + '</div>'
@@ -243,22 +247,22 @@ async function saveFile(text, name){
 $("bExpS").addEventListener("click", () => {
   const rows = [["Código","Campaña","Estado","Grano","Kg embolsados","Kg restantes","Fecha embolsado","Embolsó","Campo","Lote","Latitud","Longitud","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"]];
   [...silos.values()].sort((a,b) => (a.fechaEmbolsado||"").localeCompare(b.fechaEmbolsado||"")).forEach(s => { const c = s.calidad || {};
-    rows.push([s.codigo, campOf(s), s.estado || "activo", s.grano, s.kgInicial, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.campo, s.lote, s.lat, s.lng, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]); });
+    rows.push([lbl(s.codigo), campOf(s), s.estado || "activo", s.grano, s.kgInicial, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.campo, s.lote, s.lat, s.lng, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]); });
   saveFile(csv(rows), "silo-bolsas-" + today() + ".csv");
 });
 $("bExpM").addEventListener("click", () => {
   const rows = [["Fecha","Código silo","Tipo","Kg","Destino","Detalle destino","Comprador","Carta de porte","Precio","Motivo baja","Cierra bolsa","Observaciones","Cargó","Anulado","Motivo anulación"]];
   [...movs].sort((a,b) => (a.fecha||"").localeCompare(b.fecha||"") || (a.creadoEn||0)-(b.creadoEn||0)).forEach(m =>
-    rows.push([fmtDate(m.fecha), m.siloId, TIPOS[m.tipo] || m.tipo, m.kg, m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario, m.anulado ? "Sí" : "", m.motivoAnulacion]));
+    rows.push([fmtDate(m.fecha), lblFull(m.siloId), TIPOS[m.tipo] || m.tipo, m.kg, m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario, m.anulado ? "Sí" : "", m.motivoAnulacion]));
   saveFile(csv(rows), "movimientos-" + today() + ".csv");
 });
 
 /* ---------- alta / corrección ---------- */
 function resetForm(){
   $("fSilo").reset(); $("fecha").value = today(); $("fErr").classList.add("hide"); $("coordHint").textContent = HINT;
-  campTouched = false; fillCamps(campanaDe(today()));
-  const n = drNum(presetCode) || nextNum();
-  $("num").value = String(n).padStart(4, "0"); $("num").disabled = false; $("numRow").classList.remove("hide");
+  const pre = parseId(presetCode);
+  campTouched = !!pre; numTouched = !!pre; fillCamps(pre ? pre.camp : campanaDe(today())); $("campana").disabled = false;
+  setNum(pre ? pre.n : nextNum($("campana").value)); $("numRow").classList.remove("hide");
   $("formTitle").textContent = "Alta de silo bolsa";
   $("formSub").textContent = "Número propuesto: el siguiente al último cargado. Cambialo si el pintado en el bolsón es otro.";
   $("bSave").textContent = "Guardar silo bolsa"; fillLists();
@@ -270,18 +274,23 @@ function startEdit(s){
   $("numRow").classList.add("hide"); $("campo").value = s.campo || "";
   $("coords").value = typeof s.lat === "number" ? s.lat + ", " + s.lng : ""; $("lote").value = s.lote || ""; $("grano").value = s.grano || "";
   $("kg").value = s.kgInicial || ""; $("hum").value = c.humedad ?? ""; $("grado").value = c.grado || "";
-  campTouched = true; fillCamps(campOf(s));
+  campTouched = true; fillCamps(campOf(s)); $("campana").disabled = true;
   $("prot").value = c.proteina ?? ""; $("dano").value = c.dano ?? ""; $("obsCal").value = c.obs || ""; $("fecha").value = s.fechaEmbolsado || ""; $("embol").value = s.embolsador || "";
   showCoordHint(); fillLists();
 }
 for (const [id, f] of [["campo","campo"],["lote","lote"],["embol","embolsador"]]) $(id).addEventListener("change", () => { $(id).value = canon(f, $(id).value); if (id === "campo") fillLists(); });
-$("num").addEventListener("input", () => { $("numHint").textContent = $("num").value ? "Código: " + drCode(+$("num").value || 0) + (silos.has(drCode(+$("num").value || 0)) ? " · ya está cargado" : "") : ""; });
+let numTouched = false;
+function numHint(){ const n = +$("num").value || 0, c = $("campana").value; $("numHint").textContent = n ? "Código " + drCode(n) + " · campaña " + c + (silos.has(sid(c, n)) ? " · YA ESTÁ CARGADO" : "") : ""; }
+function setNum(n){ $("num").value = String(n).padStart(4, "0"); numHint(); }
+$("num").addEventListener("input", () => { numTouched = true; numHint(); });
 function fillCamps(val){
   const st = +campanaDe(today()).slice(0,4), opts = new Set([val]); for (let y = st + 1; y >= st - 3; y--) opts.add(y + "/" + String((y+1)%100).padStart(2,"0"));
   $("campana").innerHTML = [...opts].filter(Boolean).sort().reverse().map(c => '<option>' + esc(c) + '</option>').join(""); $("campana").value = val;
 }
-$("fecha").addEventListener("change", () => { if (!campTouched && $("fecha").value) fillCamps(campanaDe($("fecha").value)); });
-$("campana").addEventListener("change", () => campTouched = true);
+// El número propuesto sigue a la campaña elegida (cada campaña arranca en 0001).
+const campChanged = () => { if (!editing && !numTouched) setNum(nextNum($("campana").value)); else numHint(); };
+$("fecha").addEventListener("change", () => { if (!campTouched && $("fecha").value) { fillCamps(campanaDe($("fecha").value)); campChanged(); } });
+$("campana").addEventListener("change", () => { campTouched = true; campChanged(); });
 const numOrNull = v => v === "" ? null : +v;
 function commit(batch, onErr){ batch.commit().catch(e => { console.error(e); if (onErr?.(e)) return; showConn((e?.code === "permission-denied" ? "No tenés permiso para guardar. " : "Un cambio no se pudo guardar. ") + "Revisá y volvé a cargarlo.", true); }); }
 $("fSilo").addEventListener("submit", e => {
@@ -302,13 +311,13 @@ $("fSilo").addEventListener("submit", e => {
   else {
     const n = Math.round(+$("num").value);
     if (!(n > 0)) return err("Indicá el número del silo bolsa.");
-    code = drCode(n);
-    if (silos.has(code)) return err("El " + code + " ya está cargado. El próximo libre es el " + drCode(nextNum()) + ".");
-    b.set(doc(fs, "silos", code), {...data, codigo:code, estado:"activo", creadoPor:me, creadoEn:Date.now()});
+    const camp = data.campana; code = sid(camp, n);
+    if (silos.has(code)) return err("El " + drCode(n) + " ya está cargado en la campaña " + camp + ". El próximo libre es el " + drCode(nextNum(camp)) + ".");
+    b.set(doc(fs, "silos", code), {...data, codigo:code, numero:n, estado:"activo", creadoPor:me, creadoEn:Date.now()});
   }
   // Si otro teléfono sin señal cargó el mismo número, la base rechaza este alta al sincronizar (no pisa el otro).
   const isNew = !editing;
-  commit(b, e => { if (isNew && e?.code === "permission-denied") { showConn("El " + code + " ya lo había cargado otra persona y este alta no se guardó. Revisá el número pintado y cargalo de nuevo.", true); return true; } });
+  commit(b, e => { if (isNew && e?.code === "permission-denied") { showConn("El " + lblFull(code) + " ya lo había cargado otra persona y este alta no se guardó. Revisá el número pintado y cargalo de nuevo.", true); return true; } });
   editing = null; presetCode = null; $("fSilo").reset(); location.hash = code;
 });
 
@@ -332,7 +341,7 @@ function openMov(t, fix){
     $("mComp").value = fix.comprador || ""; $("mCP").value = fix.cartaPorte || ""; $("mPrecio").value = fix.precio || ""; if (fix.motivo) $("mMotivo").value = fix.motivo;
     $("mClose").checked = !!fix.cierra && fix.tipo !== "baja";
   }
-  $("movTitle").textContent = (fix ? "Corregir movimiento · " : "") + s.codigo + " · quedan " + fmtKg(baseRest(s));
+  $("movTitle").textContent = (fix ? "Corregir movimiento · " : "") + lblFull(s.codigo) + " · quedan " + fmtKg(baseRest(s));
   setMovTipo(t); $("dMov").showModal();
 }
 // Kilos disponibles para el movimiento que se carga (si se corrige uno, sus kilos vuelven a la bolsa).
@@ -384,10 +393,13 @@ $("fMov").addEventListener("submit", e => {
 });
 
 $("bAlta").addEventListener("click", () => { presetCode = null; editing = null; if (location.hash === "#nuevo") resetForm(); else location.hash = "nuevo"; });
-$("bCode").addEventListener("click", () => { $("codeIn").value = ""; $("codeErr").classList.add("hide"); $("dCode").showModal(); });
+$("bCode").addEventListener("click", () => {
+  const hc = $("fCamp").value, cur = hc && hc !== "*" ? hc : campanaDe(today()), camps = [...new Set([cur, campanaDe(today()), ...[...silos.values()].map(campOf)].filter(Boolean))].sort().reverse();
+  $("codeCamp").innerHTML = camps.map(c => '<option>' + esc(c) + '</option>').join(""); $("codeCamp").value = cur;
+  $("codeIn").value = ""; $("codeErr").classList.add("hide"); $("dCode").showModal(); });
 $("codeCancel").addEventListener("click", () => $("dCode").close());
 $("fCode").addEventListener("submit", e => {
-  e.preventDefault(); const r = normCode($("codeIn").value);
+  e.preventDefault(); const r = normCode($("codeIn").value, $("codeCamp").value);
   if (r.ok) { $("dCode").close(); location.hash = r.code; } else { $("codeErr").textContent = r.msg; $("codeErr").classList.remove("hide"); }
 });
 
