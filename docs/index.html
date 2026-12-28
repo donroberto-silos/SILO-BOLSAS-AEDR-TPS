@@ -163,9 +163,14 @@
 </div></dialog>
 
 <dialog id="dAv"><form method="dialog" id="fAv" novalidate>
-  <h3 id="avTitle">Avance de cosecha</h3>
-  <p class="mut" style="margin:0">Porcentaje de la superficie de este grano que ya se cosechó. La app estima lo que falta embolsar a partir de lo ya embolsado.</p>
-  <label>Avance (%)<input id="avPct" type="number" inputmode="decimal" min="1" max="100" step="0.5" placeholder="60"></label>
+  <h3 id="avTitle">Cosecha</h3>
+  <label>Grano<select id="avGrano"><option value="">Elegir…</option><option>Maíz</option><option>Soja</option><option>Trigo</option><option>Sorgo</option><option>Girasol</option><option>Cebada</option><option>Avena</option><option>Silaje de maíz</option><option>Silaje de sorgo</option><option>Grano húmedo de maíz</option><option>Otro</option></select></label>
+  <div class="grid2">
+    <label>Hectáreas sembradas<input id="avHas" type="number" inputmode="decimal" min="0" step="0.1" placeholder="300"></label>
+    <label>Avance de cosecha (%)<input id="avPct" type="number" inputmode="decimal" min="0" max="100" step="0.5" placeholder="40"></label>
+  </div>
+  <label>Rinde esperado (Tn/Ha, opcional)<input id="avRinde" type="number" inputmode="decimal" min="0" step="0.1" placeholder="Si queda vacío, se calcula con lo embolsado"></label>
+  <p class="mut" style="margin:0">Sin rinde esperado, la app usa lo embolsado dividido las hectáreas ya cosechadas. Si parte de lo cosechado no se embolsa, ese rinde da más bajo.</p>
   <div id="avInfo" class="mut"></div>
   <div id="avErr" class="note err hide"></div>
   <div class="row"><button class="pri" type="submit">Guardar</button><button class="ghost" type="button" id="avCancel">Cancelar</button></div>
