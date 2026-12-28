@@ -3,8 +3,11 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     // Silo bolsas: cualquier usuario con cuenta los ve, crea y corrige. Nadie los borra.
+    // Un alta nunca pisa a otra con el mismo número (caso de dos teléfonos sin señal):
+    // las correcciones mantienen la fecha de alta original; un alta nueva trae otra y se rechaza.
     match /silos/{id} {
-      allow read, create, update: if signedIn();
+      allow read, create: if signedIn();
+      allow update: if signedIn() && request.resource.data.get('creadoEn', null) == resource.data.get('creadoEn', null);
       allow delete: if false;
     }
     // Movimientos: no se borran ni se editan. Solo se pueden anular (queda registro de quién y por qué).

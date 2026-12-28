@@ -32,7 +32,7 @@
     <img class="logo" src="icons/logo.png" alt="Antiguas Estancias Don Roberto S.A." width="600" height="358">
     <div class="me"><b>Silo Bolsas</b><div id="who" class="sync"></div><div id="sync" class="sync"></div></div>
   </div>
-  <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#historial" id="n-historial">Movimientos</a><a href="#etiquetas" id="n-etiquetas">Etiquetas</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
+  <nav><a href="#inicio" id="n-inicio">Inicio</a><a href="#historial" id="n-historial">Movimientos</a><a href="#ayuda" id="n-ayuda">Ayuda</a></nav>
 </div></header>
 <main class="wrap">
   <div id="conn" class="note hide"></div>
@@ -41,8 +41,8 @@
   <section id="v-inicio">
     <div class="hero">
       <div class="acts">
-        <button class="pri" id="bScan" type="button">Escanear etiqueta</button>
-        <button class="sec" id="bCode" type="button">Ingresar código</button>
+        <button class="pri" id="bAlta" type="button">+ Alta de silo bolsa</button>
+        <button class="sec" id="bCode" type="button">Buscar por número</button>
       </div>
       <div class="row" style="justify-content:space-between">
         <h1>Resumen</h1>
@@ -75,19 +75,23 @@
     <h2 style="font-size:30px;margin:6px 0 4px" id="formTitle">Nuevo silo bolsa</h2>
     <p class="mut" style="margin:0" id="formSub">Al guardar se genera el código único, el QR y la etiqueta.</p>
     <form id="fSilo" class="card" novalidate>
+      <div id="numRow"><h3>Número del silo bolsa</h3>
+        <div class="row" style="margin-top:10px;align-items:center"><input id="num" type="number" inputmode="numeric" min="1" step="1" style="flex:0 1 140px;font:700 24px ui-monospace,monospace"><span style="font:700 24px ui-monospace,monospace">-DR</span></div>
+        <p class="mut" id="numHint"></p></div>
       <h3>Ubicación</h3>
       <div class="row" style="margin-top:10px"><button class="pri" type="button" id="bGps">Tomar mi ubicación (GPS)</button></div>
-      <div class="grid2" style="margin-top:10px">
+      <div style="margin-top:10px">
         <label>Coordenadas<input id="coords" inputmode="decimal" placeholder="-34.60372, -58.38159" autocomplete="off"></label>
-        <label>Lote / potrero<input id="lote" placeholder="Ej.: Lote 7 - cabecera norte"></label>
       </div>
       <p class="mut" id="coordHint">Parate en la cabecera del silo bolsa y tocá “Tomar mi ubicación”. También podés pegar coordenadas o un enlace de Google Maps.</p>
-      <h3 style="margin-top:14px">Grano y cantidad</h3>
+      <div class="grid2" style="margin-top:6px">
+        <label>Campo<input id="campo" list="campoList" placeholder="Nombre del campo" autocomplete="off"></label>
+        <label>Lote<input id="lote" list="loteList" placeholder="Ej.: Lote 7" autocomplete="off"></label>
+      </div>      <h3 style="margin-top:14px">Grano y cantidad</h3>
       <div class="grid2" style="margin-top:10px">
         <label>Tipo de grano<select id="grano" required>
           <option value="">Elegir…</option><option>Maíz</option><option>Soja</option><option>Trigo</option><option>Sorgo</option><option>Girasol</option><option>Cebada</option><option>Avena</option><option>Silaje de maíz</option><option>Silaje de sorgo</option><option>Grano húmedo de maíz</option><option>Otro</option></select></label>
         <label>Cantidad embolsada (kg)<input id="kg" type="number" inputmode="numeric" min="1" step="1" placeholder="180000" required></label>
-        <label>Largo de la bolsa (m, opcional)<input id="largo" type="number" inputmode="numeric" min="1" placeholder="60"></label>
       </div>
       <h3 style="margin-top:14px">Calidad</h3>
       <div class="grid2" style="margin-top:10px">
@@ -101,9 +105,9 @@
       <div class="grid2" style="margin-top:10px">
         <label>Fecha de embolsado<input id="fecha" type="date" required></label>
         <label>Campaña<select id="campana"></select></label>
-        <label>Quién realizó el embolsado<input id="embol" list="embolList" placeholder="Nombre o contratista" required></label>
+        <label>Contratista (quién embolsó)<input id="embol" list="embolList" placeholder="Nombre o contratista" required></label>
       </div>
-      <datalist id="embolList"></datalist>
+      <datalist id="embolList"></datalist><datalist id="campoList"></datalist><datalist id="loteList"></datalist>
       <div id="fErr" class="note err hide"></div>
       <div class="row" style="margin-top:14px"><button class="pri" type="submit" id="bSave">Guardar y generar QR</button><a class="btn ghost" href="#inicio">Cancelar</a></div>
     </form>
@@ -119,20 +123,6 @@
       <div class="row"><button class="pri" type="button" id="bExpS">Exportar silo bolsas</button><button class="ghost" type="button" id="bExpM">Exportar movimientos</button></div></div>
   </section>
 
-  <section id="v-etiquetas" class="hide">
-    <h2 style="font-size:30px;margin:6px 0">Etiquetas</h2>
-    <p class="mut">Generá un lote de etiquetas numeradas, imprimilas y colocalas en el campo a medida que se llenan las bolsas. Al escanear una etiqueta nueva, la app pide los datos del silo bolsa. Los números no se repiten nunca.</p>
-    <div class="card">
-      <div class="grid2">
-        <label>Cantidad de etiquetas<input id="labN" type="number" inputmode="numeric" min="1" max="500" value="200"></label>
-        <label>Tamaño<select id="labSize"><option value="grande">Grande 9 cm · 4 por hoja A4</option><option value="mediana">Mediana 6 cm · 9 por hoja A4</option></select></label>
-      </div>
-      <div class="row" style="margin-top:12px"><button class="pri" type="button" id="bGenLab">Crear lote y descargar PDF</button></div>
-      <div id="labMsg" class="hide"></div>
-    </div>
-    <div class="card"><h3>Lotes generados</h3><div class="list" id="lotesList"></div></div>
-  </section>
-
   <section id="v-ayuda" class="hide">
     <h2 style="font-size:30px;margin:6px 0">Ayuda</h2>
     <div class="card">
@@ -140,27 +130,16 @@
       <p><b>iPhone:</b> abrí la dirección en Safari, tocá Compartir (cuadrado con flecha) y “Agregar a pantalla de inicio”.<br><b>Android:</b> abrí la dirección en Chrome, menú ⋮ y “Instalar app” o “Agregar a pantalla principal”.</p>
       <h3 style="margin-top:12px">Sin señal en el campo</h3>
       <p>La app guarda todo en el teléfono y lo sube sola cuando vuelve la señal. Arriba a la derecha se ve si hay cambios pendientes de sincronizar.</p>
-      <h3 style="margin-top:12px">El código de cada silo bolsa</h3>
-      <p>Formato <span class="code">SB-7K3QX-M</span>. No usa I, L, O ni U para no confundir con 1 y 0. El último carácter es de control: si se tipea mal, la app lo detecta.</p>
-      <h3 style="margin-top:12px">Etiquetas a la intemperie</h3>
-      <ul>
-        <li>Vinilo autoadhesivo con laminado UV, o placa de aluminio/PVC grabada. El papel no dura.</li>
-        <li>El QR tiene corrección de errores alta: se lee aun con un 30% dañado.</li>
-        <li>Mínimo 8 × 8 cm. Dos etiquetas por bolsa, una en cada cabecera, en estaca o poste (no perforar la bolsa).</li>
-        <li>Escribir además el código con marcador indeleble sobre la bolsa.</li>
-      </ul>
+      <h3 style="margin-top:12px">El número de cada silo bolsa</h3>
+      <p>Cada bolsón lleva pintado con aerosol un número correlativo con el sufijo DR, por ejemplo <span class="code">0001-DR</span>. Al tocar “Alta”, la app propone el siguiente al último cargado. Para buscar uno alcanza con escribir el número (ej. 25).</p>
+      <p>Si dos personas sin señal cargan el mismo número, al volver la señal se guarda solo el primero y la app avisa al segundo para que lo revise.</p>
+      <h3 style="margin-top:12px">Campo, lote y contratista</h3>
+      <p>La app sugiere los nombres ya cargados. Si escribís uno igual con otras mayúsculas o sin acento, usa el que ya existe para que no queden duplicados.</p>
       <button class="ghost" type="button" id="bLogout">Cerrar sesión</button>
     </div>
   </section>
 </main>
 
-<dialog id="dScan"><div style="padding:16px;display:grid;gap:12px">
-  <h3>Apuntá al QR</h3>
-  <div class="scanbox"><video id="vid" playsinline muted></video><i></i></div>
-  <div id="scanErr" class="note err hide"></div>
-  <div class="row"><label class="btn ghost" for="scanFile">Usar una foto</label><button class="ghost" type="button" id="scanClose">Cancelar</button></div>
-  <input id="scanFile" class="hide" type="file" accept="image/*" capture="environment">
-</div></dialog>
 
 <dialog id="dAv"><form method="dialog" id="fAv" novalidate>
   <h3 id="avTitle">Cosecha</h3>
@@ -176,8 +155,8 @@
 </form></dialog>
 
 <dialog id="dCode"><form method="dialog" id="fCode">
-  <h3>Ingresar código</h3>
-  <label>Código impreso en la etiqueta<input id="codeIn" autocomplete="off" autocapitalize="characters" placeholder="SB-7K3QX-M" style="font:700 22px ui-monospace,monospace;letter-spacing:.06em"></label>
+  <h3>Buscar silo bolsa</h3>
+  <label>Número pintado en el bolsón<input id="codeIn" autocomplete="off" autocapitalize="characters" inputmode="text" placeholder="0001-DR" style="font:700 22px ui-monospace,monospace;letter-spacing:.06em"></label>
   <div id="codeErr" class="note err hide"></div>
   <div class="row"><button class="pri" type="submit">Buscar</button><button class="ghost" type="button" id="codeCancel">Cancelar</button></div>
 </form></dialog>
@@ -209,8 +188,6 @@
   <div class="row"><button class="pri" type="submit" id="mSave">Guardar movimiento</button><button class="dang hide" type="button" id="mAnular">Anular</button><button class="ghost" type="button" id="mCancel">Cancelar</button></div>
 </form></dialog>
 
-<script src="vendor/qrcode.js"></script>
-<script src="vendor/jsQR.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
