@@ -101,3 +101,8 @@ header .me .sync{color:var(--mut);opacity:1;overflow:hidden;text-overflow:ellips
 nav{background:var(--field);margin-top:0;padding:8px 12px 0}
 @media(min-width:700px){header .logo{height:100px}}
 nav{box-shadow:0 0 0 100vmax var(--field);clip-path:inset(0 -100vmax)}
+.gr{display:grid;gap:4px;padding:8px 0;border-top:1px solid rgba(255,255,255,.12)}
+.gr:first-child{border-top:0}
+.av{font-size:14px;opacity:.9}
+.av b{color:var(--wheat);font-weight:600}
+button.link{background:none;border:0;color:#fff;text-decoration:underline;font:500 14px Inter,sans-serif;min-height:32px;padding:0 4px;cursor:pointer}

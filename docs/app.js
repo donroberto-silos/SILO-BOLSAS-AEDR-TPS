@@ -14,7 +14,7 @@ const TIPOS = {alimentacion:"Alimentación", venta:"Venta", baja:"Baja"};
 const APP_URL = location.origin + location.pathname.replace(/index\.html$/, "");
 
 let fs = null, auth = null, me = null;
-let silos = new Map(), movs = [], lotes = [], lotesLoaded = false, lotesCache = false, loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
+let avances = {}, silos = new Map(), movs = [], lotes = [], lotesLoaded = false, lotesCache = false, loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
 let current = null, movTipo = "alimentacion", editing = null, presetCode = null, corrigiendo = null, campTouched = false;
 
 /* ---------- códigos ---------- */
@@ -108,7 +108,15 @@ function renderHome(){
   $("sEmb").textContent = t(kgEmb); $("sKg").textContent = t(kgStock); $("sAli").textContent = t(sum("alimentacion")); $("sVen").textContent = t(sum("venta")); $("sDif").textContent = t(sum("baja"));
   const g = {}; inC.forEach(s => { const x = g[s.grano] ||= {e:0, st:0}; x.e += s.kgInicial||0; if (s.estado !== "baja") x.st += restante(s); });
   const mx = Math.max(1, ...Object.values(g).map(x => x.e));
-  $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1].e - a[1].e).map(([k,x]) => '<div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span>' + t(x.st) + ' de ' + t(x.e) + '</span></div>').join("") || (loaded ? '<p style="margin:0;opacity:.8">Sin silo bolsas en esta campaña.</p>' : "");
+  const av = camp !== "*" ? (avances[camp] || {}) : {};
+  $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1].e - a[1].e).map(([k,x]) => {
+    const pct = av[k]?.pct, est = pct > 0 ? x.e / (pct / 100) : null;
+    const line = camp === "*" ? "" : '<div class="av">' + (pct > 0
+      ? 'Avance de cosecha <b>' + pct.toLocaleString("es-AR") + '%</b> · Total estimado ' + t(est) + ' · <b>Falta embolsar ≈ ' + t(Math.max(0, est - x.e)) + '</b>'
+      : 'Sin avance de cosecha cargado') + ' <button class="link" type="button" data-av="' + esc(k) + '">' + (pct > 0 ? "Editar" : "Cargar avance") + '</button></div>';
+    return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span>' + t(x.st) + ' de ' + t(x.e) + '</span></div>' + line + '</div>';
+  }).join("") || (loaded ? '<p style="margin:0;opacity:.8">Sin silo bolsas en esta campaña.</p>' : "");
+  $("byGrain").querySelectorAll("[data-av]").forEach(b => b.addEventListener("click", () => openAvance(camp, b.dataset.av)));
   const q = $("q").value.trim().toLowerCase(), fe = $("fEst").value;
   const rows = inC.filter(s => (!fe || (s.estado||"activo") === fe) && (!q || [s.codigo,s.grano,s.lote,s.embolsador].join(" ").toLowerCase().includes(q)))
     .sort((a,b) => (b.fechaEmbolsado||"").localeCompare(a.fechaEmbolsado||""));
@@ -119,6 +127,26 @@ function renderHome(){
   $("embolList").innerHTML = [...new Set(all.map(s => s.embolsador).filter(Boolean))].map(n => '<option value="' + esc(n) + '">').join("");
 }
 $("fCamp").addEventListener("change", renderHome);
+
+/* ---------- avance de cosecha (por campaña y grano) ---------- */
+let avCtx = null;
+const campId = c => c.replace("/", "-");
+function openAvance(camp, grano){
+  avCtx = {camp, grano}; const cur = avances[camp]?.[grano];
+  $("avTitle").textContent = "Avance de cosecha · " + grano + " · " + camp;
+  $("avPct").value = cur?.pct ?? ""; $("avErr").classList.add("hide");
+  $("avInfo").textContent = cur?.por ? "Última carga: " + cur.por + (cur.en ? " el " + new Date(cur.en).toLocaleDateString("es-AR") : "") : "";
+  $("dAv").showModal();
+}
+$("avCancel").addEventListener("click", () => $("dAv").close());
+$("fAv").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("avPct").value === "" ? null : +String($("avPct").value).replace(",", ".");
+  if (v !== null && !(v > 0 && v <= 100)) { $("avErr").textContent = "Ingresá un porcentaje entre 1 y 100, o dejalo vacío para borrarlo."; $("avErr").classList.remove("hide"); return; }
+  const b = writeBatch(fs);
+  b.set(doc(fs, "avances", campId(avCtx.camp)), {campana:avCtx.camp, granos:{[avCtx.grano]: v === null ? null : {pct:v, por:me, en:Date.now()}}}, {merge:true});
+  commit(b); $("dAv").close();
+});
 
 function movHtml(m, withSilo){
   if (m.anulado) return '<div class="anul"><div class="row" style="justify-content:space-between"><s>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</s><span class="mut">' + fmtDate(m.fecha) + '</span></div><div class="mut">Anulado' + (m.anuladoPor ? " por " + esc(m.anuladoPor) : "") + (m.motivoAnulacion ? ": " + esc(m.motivoAnulacion) : "") + '</div>' + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(m.siloId) + '</a></div>' : "") + '</div>';
@@ -465,6 +493,7 @@ if (!firebaseConfig?.apiKey) {
       if (!snap.metadata.fromCache) { clearTimeout(tm); showConn(""); }
       showSync(); renderAll();
     }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos." : "Error de conexión con la base de datos.", true)));
+    unsub.push(onSnapshot(collection(fs, "avances"), snap => { avances = {}; snap.docs.forEach(d => { const x = d.data(); const gr = {}; Object.entries(x.granos || {}).forEach(([k,v]) => { if (v) gr[k] = v; }); avances[x.campana] = gr; }); renderHome(); }, () => {}));
     unsub.push(onSnapshot(collection(fs, "lotes"), snap => { lotes = snap.docs.map(d => d.data()); lotesLoaded = true; lotesCache = snap.metadata.fromCache; renderLotes(); if (!$("v-silo").classList.contains("hide")) renderSilo(); }, () => {}));
     unsub.push(onSnapshot(collection(fs, "movimientos"), {includeMetadataChanges:true}, snap => {
       movs = snap.docs.map(d => { const m = {id:d.id, ...d.data()}; if (m.motivo === "Diferencia al cierre") m.auto = true; return m; });

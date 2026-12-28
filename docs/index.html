@@ -162,6 +162,15 @@
   <input id="scanFile" class="hide" type="file" accept="image/*" capture="environment">
 </div></dialog>
 
+<dialog id="dAv"><form method="dialog" id="fAv" novalidate>
+  <h3 id="avTitle">Avance de cosecha</h3>
+  <p class="mut" style="margin:0">Porcentaje de la superficie de este grano que ya se cosechó. La app estima lo que falta embolsar a partir de lo ya embolsado.</p>
+  <label>Avance (%)<input id="avPct" type="number" inputmode="decimal" min="1" max="100" step="0.5" placeholder="60"></label>
+  <div id="avInfo" class="mut"></div>
+  <div id="avErr" class="note err hide"></div>
+  <div class="row"><button class="pri" type="submit">Guardar</button><button class="ghost" type="button" id="avCancel">Cancelar</button></div>
+</form></dialog>
+
 <dialog id="dCode"><form method="dialog" id="fCode">
   <h3>Ingresar código</h3>
   <label>Código impreso en la etiqueta<input id="codeIn" autocomplete="off" autocapitalize="characters" placeholder="SB-7K3QX-M" style="font:700 22px ui-monospace,monospace;letter-spacing:.06em"></label>
