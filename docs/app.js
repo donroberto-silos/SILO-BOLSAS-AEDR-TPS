@@ -170,8 +170,10 @@ function renderHome(){
     .sort((a,b) => (b.fechaEmbolsado||"").localeCompare(a.fechaEmbolsado||""));
   $("list").innerHTML = !loaded ? '<p class="mut">Cargando…</p>' : rows.length ? rows.map(s => {
     const r = restante(s);
-    return '<a class="item" href="#' + esc(s.codigo) + '"><span class="tag' + (s.estado === "baja" ? " baja" : "") + '">' + esc(s.grano) + '</span><div><div class="code">' + esc(lbl(s.codigo)) + (camp === "*" ? ' <span class="mut" style="font:400 13px Inter,sans-serif">' + esc(campOf(s)) + '</span>' : '') + '</div><div class="mut">' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + ' · ' + fmtDate(s.fechaEmbolsado) + '</div></div><div style="text-align:right"><b>' + (s.estado === "baja" ? "Baja" : fmtKg(r)) + '</b><div class="mut">de ' + fmtKg(s.kgInicial) + '</div></div></a>';
+    return '<div class="itemW"><a class="item" href="#' + esc(s.codigo) + '"><span class="tag' + (s.estado === "baja" ? " baja" : "") + '">' + esc(s.grano) + '</span><div><div class="code">' + esc(lbl(s.codigo)) + (camp === "*" ? ' <span class="mut" style="font:400 13px Inter,sans-serif">' + esc(campOf(s)) + '</span>' : '') + '</div><div class="mut">' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + ' · ' + fmtDate(s.fechaEmbolsado) + '</div></div><div style="text-align:right"><b>' + (s.estado === "baja" ? "Baja" : fmtKg(r)) + '</b><div class="mut">de ' + fmtKg(s.kgInicial) + '</div></div></a><div class="row w itemA"><button class="link2" type="button" data-se="' + esc(s.codigo) + '">Editar</button><button class="link2 red" type="button" data-sd="' + esc(s.codigo) + '">Eliminar</button></div></div>';
   }).join("") : '<p class="mut">' + (all.length ? "No hay silo bolsas con ese filtro." : "Todavía no hay silo bolsas cargados. Tocá “Alta” para cargar el primero.") + '</p>';
+  $("list").querySelectorAll("[data-se]").forEach(b => b.addEventListener("click", () => { const s = silos.get(b.dataset.se); if (s) startEdit(s); }));
+  $("list").querySelectorAll("[data-sd]").forEach(b => b.addEventListener("click", () => { const s = silos.get(b.dataset.sd); if (s) delSilo(s); }));
   fillLists();
 }
 $("fCamp").addEventListener("change", renderHome);
@@ -286,8 +288,30 @@ $("fCos").addEventListener("submit", e => {
   commit(bt); cosReset();
 });
 
+const movActs = m => '<p class="movA w">' + (!m.anulado && !m.auto ? '<button class="ghost" type="button" data-fix="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;font-size:14px">Editar</button>' : "")
+  + '<button class="dang" type="button" data-del="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;font-size:14px">Eliminar</button></p>';
+function bindMovActs(el){
+  el.querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => { const m = movs.find(x => x.id === b.dataset.fix); if (!m || !silos.get(m.siloId)) return; current = m.siloId; openMov(null, m); }));
+  el.querySelectorAll("[data-del]").forEach(b => b.addEventListener("click", () => { const m = movs.find(x => x.id === b.dataset.del); if (m) delMov(m); }));
+}
+// Elimina un movimiento (y la diferencia automática que generó al cerrar). Si había cerrado la bolsa, la reabre.
+function delMov(m){
+  const s = silos.get(m.siloId);
+  if (!confirm("¿Eliminar este movimiento de " + lblFull(m.siloId) + "? No queda registro. No se puede deshacer.")) return false;
+  const b = writeBatch(fs); b.delete(doc(fs, "movimientos", m.id));
+  if (!m.auto) movs.filter(x => x.auto && x.siloId === m.siloId && x.id !== m.id && (m.grupo ? x.grupo === m.grupo : x.creadoEn === (m.creadoEn||0) + 1)).forEach(x => b.delete(doc(fs, "movimientos", x.id)));
+  const cerraba = (m.cierra || m.tipo === "baja") && !m.anulado;
+  const quedaCierre = movs.some(x => x.siloId === m.siloId && x.id !== m.id && !x.anulado && !x.auto && (x.cierra || x.tipo === "baja") && !(m.grupo && x.grupo === m.grupo));
+  if (s && s.estado === "baja" && cerraba && !m.auto && !quedaCierre) reabrir(b, s);
+  commit(b); return true;
+}
+function delSilo(s){
+  const ms = movs.filter(m => m.siloId === s.codigo);
+  if (!confirm("¿Eliminar el silo bolsa " + lblFull(s.codigo) + (ms.length ? " y sus " + ms.length + " movimientos" : "") + "? No se puede deshacer.")) return false;
+  borrarDocs([["silos", s.codigo], ...ms.map(m => ["movimientos", m.id])]); return true;
+}
 function movHtml(m, withSilo){
-  if (m.anulado) return '<div class="anul"><div class="row" style="justify-content:space-between"><s>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</s><span class="mut">' + fmtDate(m.fecha) + '</span></div><div class="mut">Anulado' + (m.anuladoPor ? " por " + esc(m.anuladoPor) : "") + (m.motivoAnulacion ? ": " + esc(m.motivoAnulacion) : "") + '</div>' + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(lblFull(m.siloId)) + '</a></div>' : "") + '</div>';
+  if (m.anulado) return '<div class="anul"><div class="row" style="justify-content:space-between"><s>' + TIPOS[m.tipo] + (m.tipo !== "baja" ? " · " + fmtKg(m.kg) : "") + '</s><span class="mut">' + fmtDate(m.fecha) + '</span></div><div class="mut">Anulado' + (m.anuladoPor ? " por " + esc(m.anuladoPor) : "") + (m.motivoAnulacion ? ": " + esc(m.motivoAnulacion) : "") + '</div>' + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(lblFull(m.siloId)) + '</a></div>' : "") + movActs(m) + '</div>';
   const det = m.tipo === "alimentacion" ? esc(m.destino) + (m.destinoDetalle ? " · " + esc(m.destinoDetalle) : "")
     : m.tipo === "venta" ? esc(m.comprador || "Comprador sin dato") + (m.cartaPorte ? " · CP " + esc(m.cartaPorte) : "") + (m.precio ? " · " + esc(m.precio) : "")
     : esc(m.motivo) + (m.kg ? " · diferencia " + fmtKg(m.kg) : "");
@@ -296,7 +320,7 @@ function movHtml(m, withSilo){
     + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(lblFull(m.siloId)) + '</a></div>' : "")
     + (m.obs ? '<div class="mut">' + esc(m.obs) + '</div>' : "")
     + (m.usuario ? '<div class="mut">Cargó: ' + esc(m.usuario) + (m.reemplazaA ? " · corrección" : "") + '</div>' : "")
-    + (!withSilo && !m.auto ? '<button class="ghost w" type="button" data-fix="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;margin-top:6px;font-size:14px">Corregir o anular</button>' : "") + '</div>';
+    + movActs(m) + '</div>';
 }
 
 function renderSilo(){
@@ -332,13 +356,9 @@ function renderSilo(){
     + '<div class="row"><button class="ghost w" id="bEdit" type="button">Corregir datos</button><button class="dang w" id="bDelS" type="button">Eliminar silo bolsa</button></div></div>'
     + '<div class="card"><h3>Movimientos</h3><div class="hist">' + (list.length ? list.map(m => movHtml(m)).join("") : '<p class="mut">Sin movimientos todavía.</p>') + '</div></div>'
   el.querySelectorAll("[data-mov]").forEach(b => b.addEventListener("click", () => openMov(b.dataset.mov)));
-  el.querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => openMov(null, movs.find(m => m.id === b.dataset.fix))));
+  bindMovActs(el);
   $("bEdit").addEventListener("click", () => startEdit(s));
-  $("bDelS").addEventListener("click", () => {
-    const ms = movs.filter(m => m.siloId === s.codigo);
-    if (!confirm("¿Eliminar el silo bolsa " + lblFull(s.codigo) + (ms.length ? " y sus " + ms.length + " movimientos" : "") + "? No se puede deshacer.")) return;
-    borrarDocs([["silos", s.codigo], ...ms.map(m => ["movimientos", m.id])]); location.hash = "inicio";
-  });
+  $("bDelS").addEventListener("click", () => { if (delSilo(s)) location.hash = "inicio"; });
 }
 // Borra documentos en tandas (Firestore admite hasta 500 operaciones por tanda).
 function borrarDocs(refs){
@@ -350,6 +370,7 @@ function renderHist(){
   const t = $("fTipo").value, list = movs.filter(m => !t || m.tipo === t).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0)-(a.creadoEn||0));
   $("histSum").textContent = vivos(list).length + " movimientos · " + fmtKg(vivos(list).filter(m => m.tipo !== "baja").reduce((a,m) => a + (m.kg||0), 0)) + " egresados";
   $("histAll").innerHTML = list.length ? list.map(m => movHtml(m, true)).join("") : '<p class="mut">Sin movimientos.</p>';
+  bindMovActs($("histAll"));
 }
 $("fTipo").addEventListener("change", renderHist);
 $("q").addEventListener("input", renderHome);
@@ -442,7 +463,7 @@ function resetForm(){
 function startEdit(s){
   editing = s.codigo; location.hash = "nuevo";
   const c = s.calidad || {};
-  $("formTitle").textContent = "Corregir " + s.codigo; $("formSub").textContent = ""; $("bSave").textContent = "Guardar cambios";
+  $("formTitle").textContent = "Corregir " + lblFull(s.codigo); $("formSub").textContent = ""; $("bSave").textContent = "Guardar cambios";
   $("numRow").classList.add("hide"); $("campo").value = s.campo || "";
   $("coords").value = typeof s.lat === "number" ? s.lat + ", " + s.lng : ""; $("lote").value = s.lote || ""; $("grano").value = s.grano || "";
   $("kg").value = s.kgInicial || ""; $("hum").value = c.humedad ?? ""; $("grado").value = c.grado || "";
@@ -530,14 +551,7 @@ function anular(b, m, motivo){
   movs.filter(x => !x.anulado && x.auto && x.siloId === m.siloId && (m.grupo ? x.grupo === m.grupo : x.creadoEn === (m.creadoEn||0) + 1)).forEach(x => b.update(doc(fs, "movimientos", x.id), mark));
 }
 function reabrir(b, s){ b.update(doc(fs, "silos", s.codigo), {estado:"activo", fechaBaja:null, motivoBaja:null}); }
-$("mBorrar").addEventListener("click", () => {
-  const s = silos.get(current), m = corrigiendo; if (!m) return;
-  if (!confirm("¿Eliminar este movimiento? No queda registro. No se puede deshacer.")) return;
-  const b = writeBatch(fs); b.delete(doc(fs, "movimientos", m.id));
-  movs.filter(x => x.auto && x.siloId === m.siloId && x.id !== m.id && (m.grupo ? x.grupo === m.grupo : x.creadoEn === (m.creadoEn||0) + 1)).forEach(x => b.delete(doc(fs, "movimientos", x.id)));
-  if (m.cierra && s.estado === "baja") reabrir(b, s);
-  commit(b); $("dMov").close();
-});
+$("mBorrar").addEventListener("click", () => { if (corrigiendo && delMov(corrigiendo)) $("dMov").close(); });
 $("mAnular").addEventListener("click", () => {
   const s = silos.get(current), m = corrigiendo, why = $("mFix").value.trim();
   if (!why) { $("mErr").textContent = "Escribí el motivo de la anulación."; $("mErr").classList.remove("hide"); return; }
