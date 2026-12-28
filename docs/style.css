@@ -108,3 +108,6 @@ nav{box-shadow:0 0 0 100vmax var(--field);clip-path:inset(0 -100vmax)}
 button.link{background:none;border:0;color:#fff;text-decoration:underline;font:500 14px Inter,sans-serif;min-height:32px;padding:0 4px;cursor:pointer}
 .bar .pct{font:700 18px Outfit,sans-serif;color:var(--wheat);min-width:3.5em;text-align:right}
 body.ro .w{display:none!important}
+.filt select{flex:1 1 160px;background:#fff;color:#14231a;border:0}
+.hh{font-size:17px;margin:4px 0 6px;color:#fff}.hh span{font:400 13px Inter,sans-serif;opacity:.8}
+.bar .tn{font:700 16px Outfit,sans-serif;color:var(--wheat);text-align:right}

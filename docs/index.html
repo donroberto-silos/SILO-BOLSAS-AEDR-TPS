@@ -48,6 +48,10 @@
         <h1>Resumen</h1>
         <select id="fCamp" aria-label="Campaña" style="flex:0 1 220px;background:#fff;color:#14231a;border:0;font-weight:600"></select>
       </div>
+      <div class="row filt">
+        <select id="fCampo" aria-label="Campo"></select>
+        <select id="fLote" aria-label="Lote"></select>
+      </div>
       <div class="stats">
         <div class="stat"><b id="sAlta">–</b><span>Dados de alta</span></div>
         <div class="stat"><b id="sAct">–</b><span>Activos</span></div>
@@ -60,7 +64,8 @@
         <div class="stat"><b id="sVen">–</b><span>Vendido</span></div>
         <div class="stat"><b id="sDif">–</b><span>Diferencias al cierre</span></div>
       </div>
-      <div class="bars" id="byGrain"></div>
+      <div><h3 class="hh">Grano almacenado <span id="stkSub"></span></h3><div class="bars" id="stockGrain"></div></div>
+      <div id="avBox"><h3 class="hh">Avance de cosecha <span id="avSub"></span></h3><div class="bars" id="byGrain"></div></div>
     </div>
     <div class="card">
       <div class="row">
@@ -121,7 +126,7 @@
     <h2 style="font-size:30px;margin:6px 0">Movimientos</h2>
     <div class="card"><div class="row"><select id="fTipo" style="flex:0 1 220px"><option value="">Todos los tipos</option><option value="alimentacion">Alimentación</option><option value="venta">Venta</option><option value="baja">Baja</option></select><span class="mut" id="histSum"></span></div>
     <div class="hist" id="histAll"></div></div>
-    <div class="card"><h3>Respaldo en planilla</h3><p class="mut">Descarga todos los datos en archivos que abren con Excel o Google Sheets. Conviene hacerlo una vez por semana y guardarlos.</p>
+    <div class="card"><h3>Respaldo en planilla</h3><p class="mut">Descarga los datos en archivos que abren con Excel o Google Sheets, agrupados por campo y lote, con subtotales y totales de kg por grano. Se exporta lo que esté elegido en los filtros del Inicio: <b id="expFilt"></b>.</p>
       <div class="row"><button class="pri" type="button" id="bExpS">Exportar silo bolsas</button><button class="ghost" type="button" id="bExpM">Exportar movimientos</button></div></div>
   </section>
 

@@ -81,6 +81,27 @@ const vivos = list => list.filter(m => !m.anulado);
 function movsOf(id){ return movs.filter(m => m.siloId === id).sort((a,b) => (b.fecha||"").localeCompare(a.fecha||"") || (b.creadoEn||0) - (a.creadoEn||0)); }
 function restante(s){ if (s.estado === "baja") return 0; return Math.max(0, (s.kgInicial||0) - vivos(movsOf(s.codigo)).reduce((t,m) => t + (m.tipo === "baja" ? 0 : (m.kg||0)), 0)); }
 
+const SEP = "\u0001";
+const campoK = s => normTxt(s.campo || ""), loteK = s => campoK(s) + SEP + normTxt(s.lote || "");
+function filtro(){
+  const camp = $("fCamp").value || campanaDe(today()), fc = $("fCampo").value, fl = $("fLote").value;
+  const list = [...silos.values()].filter(s => (camp === "*" || campOf(s) === camp) && (!fc || campoK(s) === fc) && (!fl || loteK(s) === fl));
+  const txt = (camp === "*" ? "Todas las campañas" : "Campaña " + camp) + " · " + (fc ? "Campo " + ($("fCampo").selectedOptions[0]?.text || "") : "Todos los campos") + " · " + (fl ? "Lote " + ($("fLote").selectedOptions[0]?.text || "") : "Todos los lotes");
+  return {camp, fc, fl, list, txt};
+}
+function fillFiltros(camp){
+  const inC = [...silos.values()].filter(s => camp === "*" || campOf(s) === camp);
+  const sc = $("fCampo"), sl = $("fLote"), pc = sc.value, pl = sl.value;
+  const campos = new Map(); inC.forEach(s => { if (!campos.has(campoK(s))) campos.set(campoK(s), s.campo || "Sin campo"); });
+  const cs = [...campos].sort((x,y) => x[1].localeCompare(y[1], "es"));
+  sc.innerHTML = '<option value="">Todos los campos</option>' + cs.map(([k,n]) => '<option value="' + esc(k) + '">' + esc(n) + '</option>').join("");
+  sc.value = campos.has(pc) ? pc : "";
+  const lotes = new Map(); inC.filter(s => !sc.value || campoK(s) === sc.value).forEach(s => { if (!lotes.has(loteK(s))) lotes.set(loteK(s), (s.lote || "Sin lote") + (sc.value ? "" : " · " + (s.campo || "Sin campo"))); });
+  const ls = [...lotes].sort((x,y) => x[1].localeCompare(y[1], "es"));
+  sl.innerHTML = '<option value="">Todos los lotes</option>' + ls.map(([k,n]) => '<option value="' + esc(k) + '">' + esc(n) + '</option>').join("");
+  sl.value = lotes.has(pl) ? pl : "";
+}
+
 /* ---------- vistas ---------- */
 const VIEWS = ["inicio","nuevo","silo","historial","ayuda"];
 function route(){
@@ -104,7 +125,9 @@ function renderHome(){
   const sel = $("fCamp"), prev = sel.value || cur;
   sel.innerHTML = camps.map(c => '<option value="' + esc(c) + '">Campaña ' + esc(c) + '</option>').join("") + '<option value="*">Todas las campañas</option>';
   sel.value = camps.includes(prev) || prev === "*" ? prev : cur;
-  const camp = sel.value, inC = all.filter(s => camp === "*" || campOf(s) === camp), act = inC.filter(s => s.estado !== "baja");
+  fillFiltros(sel.value);
+  const F = filtro(), camp = F.camp, inC = F.list, act = inC.filter(s => s.estado !== "baja");
+  if ($("expFilt")) $("expFilt").textContent = F.txt;
   const ids = new Set(inC.map(s => s.codigo)), mv = vivos(movs).filter(m => ids.has(m.siloId));
   const kgEmb = inC.reduce((t,s) => t + (s.kgInicial||0), 0), kgStock = act.reduce((t,s) => t + restante(s), 0);
   const sum = tp => mv.filter(m => m.tipo === tp).reduce((t,m) => t + (m.kg||0), 0);
@@ -113,17 +136,27 @@ function renderHome(){
   $("sEmb").textContent = t(kgEmb); $("sKg").textContent = t(kgStock); $("sAli").textContent = t(sum("alimentacion")); $("sVen").textContent = t(sum("venta")); $("sDif").textContent = t(sum("baja"));
   const g = {}; inC.forEach(s => { const x = g[s.grano] ||= {e:0, st:0}; x.e += s.kgInicial||0; if (s.estado !== "baja") x.st += restante(s); });
   const mx = Math.max(1, ...Object.values(g).map(x => x.e));
+  const nb = {}; act.forEach(s => nb[s.grano] = (nb[s.grano] || 0) + 1);
+  $("stkSub").textContent = F.fc || F.fl ? "· " + [F.fc && $("fCampo").selectedOptions[0]?.text, F.fl && $("fLote").selectedOptions[0]?.text].filter(Boolean).join(" · ") : "";
+  const gs = Object.entries(g).filter(([,x]) => x.e > 0).sort((p,q) => q[1].st - p[1].st);
+  const stT = gs.reduce((t,[,x]) => t + x.st, 0);
+  $("stockGrain").innerHTML = !loaded ? "" : gs.length ? gs.map(([k,x]) => '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span class="tn">' + t(x.st) + '</span></div>'
+      + '<div class="av">' + (nb[k] || 0) + (nb[k] === 1 ? " bolsa activa" : " bolsas activas") + ' · Embolsado ' + t(x.e) + '</div></div>').join("")
+      + (gs.length > 1 ? '<div class="gr"><div class="bar"><span><b>Total</b></span><span></span><span class="tn">' + t(stT) + '</span></div></div>' : "")
+    : '<p style="margin:0;opacity:.8">Sin silo bolsas con este filtro.</p>';
+  $("avBox").classList.toggle("hide", camp === "*");
+  $("avSub").textContent = F.fc || F.fl ? "· toda la campaña" : "";
   const av = camp !== "*" ? (avances[camp] || {}) : {};
-  Object.keys(av).forEach(k => g[k] ||= {e:0, st:0});
+  const ga = {}; all.filter(s => campOf(s) === camp).forEach(s => (ga[s.grano] ||= {e:0}).e += s.kgInicial || 0);
+  Object.keys(av).forEach(k => ga[k] ||= {e:0});
   const ha = n => n.toLocaleString("es-AR", {maximumFractionDigits:1}) + " Ha";
-  $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1].e - a[1].e).map(([k,x]) => {
-    if (camp === "*") return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span>' + t(x.st) + ' de ' + t(x.e) + '</span></div></div>';
+  $("byGrain").innerHTML = camp === "*" ? "" : Object.entries(ga).sort((a,b) => b[1].e - a[1].e).map(([k,x]) => {
     const a2 = av[k], has = a2?.has || 0, hc = Math.min(has, a2?.hasCos ?? (has * (a2?.pct || 0) / 100)), pct = has ? hc / has * 100 : 0;
     const pf = n => n.toLocaleString("es-AR", {maximumFractionDigits:1}) + "%";
     return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><b style="width:' + pct.toFixed(1) + '%"></b></span><span class="pct">' + (has ? pf(pct) : "–") + '</span></div>'
       + '<div class="av">' + (has ? ha(hc) + ' de ' + ha(has) + ' cosechadas · Faltan <b>' + ha(has - hc) + '</b>' : 'Sin hectáreas cargadas')
       + ' <button class="link w" type="button" data-av="' + esc(k) + '">' + (has ? "Editar" : "Cargar") + '</button></div></div>';
-  }).join("") || (loaded ? '<p style="margin:0;opacity:.8">Sin silo bolsas en esta campaña.</p>' : "");
+  }).join("") || (loaded && camp !== "*" ? '<p style="margin:0;opacity:.8">Sin hectáreas cargadas en esta campaña.</p>' : "");
   if (camp !== "*" && loaded) $("byGrain").insertAdjacentHTML("beforeend", '<button class="link w" type="button" data-av="" style="justify-self:start">+ Cargar hectáreas de otro grano</button>');
   $("byGrain").querySelectorAll("[data-av]").forEach(b => b.addEventListener("click", () => openAvance(camp, b.dataset.av)));
   const q = $("q").value.trim().toLowerCase(), fe = $("fEst").value;
@@ -136,6 +169,8 @@ function renderHome(){
   fillLists();
 }
 $("fCamp").addEventListener("change", renderHome);
+$("fCampo").addEventListener("change", () => { $("fLote").value = ""; renderHome(); });
+$("fLote").addEventListener("change", renderHome);
 function fillLists(){
   const all = [...silos.values()], opt = l => l.map(n => '<option value="' + esc(n) + '">').join("");
   $("embolList").innerHTML = opt(uniq(all.map(s => s.embolsador)));
@@ -245,17 +280,66 @@ async function saveFile(text, name){
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+function grupos(list){
+  // campo → lote → filas, ordenado por nombre
+  const cm = new Map();
+  list.forEach(x => { const s = x.s;
+    const ck = campoK(s), lk = loteK(s);
+    if (!cm.has(ck)) cm.set(ck, {n: s.campo || "Sin campo", lotes: new Map()});
+    const c = cm.get(ck); if (!c.lotes.has(lk)) c.lotes.set(lk, {n: s.lote || "Sin lote", items: []});
+    c.lotes.get(lk).items.push(x); });
+  const byN = (p,q) => p.n.localeCompare(q.n, "es");
+  return [...cm.values()].sort(byN).map(c => ({n: c.n, lotes: [...c.lotes.values()].sort(byN)}));
+}
+function reporte(F, head, rowOf, kgCols, items, sumOf){
+  // kgCols: índices de columnas con kg; sumOf(item) → array de kg en ese orden
+  const W = head.length, rows = [[F.txt + " · Exportado " + fmtDate(today())], [], head];
+  const blank = () => Array(W).fill(""), gi = head.indexOf("Grano");
+  const add = (acc, it) => { const k = it.s.grano || "Sin grano", v = sumOf(it), a2 = acc[k] ||= kgCols.map(() => 0); v.forEach((n,i) => a2[i] += n || 0); };
+  const subRows = (label, acc) => {
+    const ks = Object.keys(acc).sort((p,q) => p.localeCompare(q, "es"));
+    ks.forEach(k => { const r = blank(); r[0] = label; r[gi] = k; kgCols.forEach((ci,i) => r[ci] = acc[k][i]); rows.push(r); });
+    if (ks.length > 1 && /^TOTAL/.test(label)) { const r = blank(); r[0] = "TOTAL GENERAL (todos los granos)"; kgCols.forEach((ci,i) => r[ci] = ks.reduce((t,k) => t + acc[k][i], 0)); rows.push(r); }
+  };
+  const tot = {};
+  grupos(items).forEach(c => {
+    const accC = {};
+    c.lotes.forEach(l => {
+      const accL = {};
+      l.items.forEach(it => { rows.push(rowOf(it)); add(accL, it); add(accC, it); add(tot, it); });
+      subRows("Subtotal lote " + l.n + " (" + c.n + ")", accL);
+    });
+    subRows("SUBTOTAL CAMPO " + c.n.toUpperCase(), accC); rows.push([]);
+  });
+  if (items.length) subRows("TOTAL", tot); else rows.push(["Sin datos con este filtro."]);
+  return rows;
+}
+const fileTag = F => (F.camp === "*" ? "todas" : F.camp.replace("/", "-")) + (F.fc || F.fl ? "-filtrado" : "");
 $("bExpS").addEventListener("click", () => {
-  const rows = [["Código","Campaña","Estado","Grano","Kg embolsados","Kg restantes","Fecha embolsado","Embolsó","Campo","Lote","Latitud","Longitud","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"]];
-  [...silos.values()].sort((a,b) => (a.fechaEmbolsado||"").localeCompare(b.fechaEmbolsado||"")).forEach(s => { const c = s.calidad || {};
-    rows.push([lbl(s.codigo), campOf(s), s.estado || "activo", s.grano, s.kgInicial, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.campo, s.lote, s.lat, s.lng, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]); });
-  saveFile(csv(rows), "silo-bolsas-" + today() + ".csv");
+  const F = filtro();
+  const head = ["Campo","Lote","Número","Campaña","Estado","Grano","Kg embolsados","Kg en stock","Fecha embolsado","Contratista","Latitud","Longitud","Humedad %","Grado","Proteína %","Daño %","Obs. calidad","Fecha baja","Motivo baja","Registró"];
+  const items = F.list.map(s => ({s})).sort((p,q) => (parseId(p.s.codigo)?.n || 0) - (parseId(q.s.codigo)?.n || 0) || campOf(p.s).localeCompare(campOf(q.s)));
+  const rows = reporte(F, head, ({s}) => { const c = s.calidad || {};
+    return [s.campo || "Sin campo", s.lote || "Sin lote", lbl(s.codigo), campOf(s), s.estado === "baja" ? "Baja" : "Activo", s.grano, s.kgInicial || 0, restante(s), fmtDate(s.fechaEmbolsado), s.embolsador, s.lat, s.lng, c.humedad, c.grado, c.proteina, c.dano, c.obs, s.fechaBaja ? fmtDate(s.fechaBaja) : "", s.motivoBaja, s.creadoPor]; },
+    [6, 7], items, ({s}) => [s.kgInicial || 0, restante(s)]);
+  saveFile(csv(rows), "silo-bolsas-" + fileTag(F) + "-" + today() + ".csv");
 });
 $("bExpM").addEventListener("click", () => {
-  const rows = [["Fecha","Código silo","Tipo","Kg","Destino","Detalle destino","Comprador","Carta de porte","Precio","Motivo baja","Cierra bolsa","Observaciones","Cargó","Anulado","Motivo anulación"]];
-  [...movs].sort((a,b) => (a.fecha||"").localeCompare(b.fecha||"") || (a.creadoEn||0)-(b.creadoEn||0)).forEach(m =>
-    rows.push([fmtDate(m.fecha), lblFull(m.siloId), TIPOS[m.tipo] || m.tipo, m.kg, m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario, m.anulado ? "Sí" : "", m.motivoAnulacion]));
-  saveFile(csv(rows), "movimientos-" + today() + ".csv");
+  const F = filtro(), ids = new Map(F.list.map(s => [s.codigo, s]));
+  const head = ["Campo","Lote","Número","Campaña","Fecha","Tipo","Grano","Kg alimentación","Kg venta","Kg diferencia al cierre","Kg total","Destino","Detalle destino","Comprador","Carta de porte","Precio","Motivo baja","Cierra bolsa","Observaciones","Cargó"];
+  const kgs = m => { const k = m.kg || 0; return [m.tipo === "alimentacion" ? k : 0, m.tipo === "venta" ? k : 0, m.tipo === "baja" ? k : 0, k]; };
+  const byF = (p,q) => (p.m.fecha||"").localeCompare(q.m.fecha||"") || (p.m.creadoEn||0) - (q.m.creadoEn||0);
+  const all = movs.filter(m => ids.has(m.siloId)).map(m => ({m, s: ids.get(m.siloId)}));
+  const items = all.filter(x => !x.m.anulado).sort(byF);
+  const rows = reporte(F, head, ({m, s}) => { const k = kgs(m);
+    return [s.campo || "Sin campo", s.lote || "Sin lote", lbl(m.siloId), campOf(s), fmtDate(m.fecha), TIPOS[m.tipo] || m.tipo, s.grano, k[0], k[1], k[2], k[3], m.destino, m.destinoDetalle, m.comprador, m.cartaPorte, m.precio, m.motivo, m.cierra ? "Sí" : "No", m.obs, m.usuario]; },
+    [7, 8, 9, 10], items, ({m}) => kgs(m));
+  const an = all.filter(x => x.m.anulado).sort(byF);
+  if (an.length) {
+    rows.push([], ["MOVIMIENTOS ANULADOS (no suman en los totales)"], ["Campo","Lote","Número","Campaña","Fecha","Tipo","Grano","Kg","Motivo anulación","Anuló"]);
+    an.forEach(({m, s}) => rows.push([s.campo || "Sin campo", s.lote || "Sin lote", lbl(m.siloId), campOf(s), fmtDate(m.fecha), TIPOS[m.tipo] || m.tipo, s.grano, m.kg || 0, m.motivoAnulacion, m.anuladoPor]));
+  }
+  saveFile(csv(rows), "movimientos-" + fileTag(F) + "-" + today() + ".csv");
 });
 
 /* ---------- alta / corrección ---------- */
