@@ -13,7 +13,7 @@ const TIPOS = {alimentacion:"Alimentación", venta:"Venta", baja:"Baja"};
 
 let fs = null, auth = null, me = null;
 let avances = {}, silos = new Map(), movs = [], loaded = false, pend = {s:false, m:false}, offline = !navigator.onLine;
-let current = null, movTipo = "alimentacion", editing = null, presetCode = null, corrigiendo = null, campTouched = false;
+let puedeCargar = false, current = null, movTipo = "alimentacion", editing = null, presetCode = null, corrigiendo = null, campTouched = false;
 
 /* ---------- códigos ---------- */
 // Código pintado en el bolsón: número correlativo de 4 dígitos + "-DR" (ej. 0001-DR).
@@ -90,6 +90,7 @@ function route(){
   VIEWS.forEach(x => $("v-" + x).classList.toggle("hide", x !== v));
   ["inicio","historial","ayuda"].forEach(x => $("n-" + x).classList.toggle("on", x === v));
   if (v !== "nuevo") { editing = null; presetCode = null; }
+  if (v === "nuevo" && !puedeCargar) { location.replace("#inicio"); return; }
   if (v === "silo") { current = h; renderSilo(); }
   if (v === "nuevo" && !editing) resetForm();
   if (v === "historial") renderHist();
@@ -121,9 +122,9 @@ function renderHome(){
     const pf = n => n.toLocaleString("es-AR", {maximumFractionDigits:1}) + "%";
     return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><b style="width:' + pct.toFixed(1) + '%"></b></span><span class="pct">' + (has ? pf(pct) : "–") + '</span></div>'
       + '<div class="av">' + (has ? ha(hc) + ' de ' + ha(has) + ' cosechadas · Faltan <b>' + ha(has - hc) + '</b>' : 'Sin hectáreas cargadas')
-      + ' <button class="link" type="button" data-av="' + esc(k) + '">' + (has ? "Editar" : "Cargar") + '</button></div></div>';
+      + ' <button class="link w" type="button" data-av="' + esc(k) + '">' + (has ? "Editar" : "Cargar") + '</button></div></div>';
   }).join("") || (loaded ? '<p style="margin:0;opacity:.8">Sin silo bolsas en esta campaña.</p>' : "");
-  if (camp !== "*" && loaded) $("byGrain").insertAdjacentHTML("beforeend", '<button class="link" type="button" data-av="" style="justify-self:start">+ Cargar hectáreas de otro grano</button>');
+  if (camp !== "*" && loaded) $("byGrain").insertAdjacentHTML("beforeend", '<button class="link w" type="button" data-av="" style="justify-self:start">+ Cargar hectáreas de otro grano</button>');
   $("byGrain").querySelectorAll("[data-av]").forEach(b => b.addEventListener("click", () => openAvance(camp, b.dataset.av)));
   const q = $("q").value.trim().toLowerCase(), fe = $("fEst").value;
   const rows = inC.filter(s => (!fe || (s.estado||"activo") === fe) && (!q || [s.codigo,s.grano,s.campo,s.lote,s.embolsador].join(" ").toLowerCase().includes(q)))
@@ -182,7 +183,7 @@ function movHtml(m, withSilo){
     + (withSilo ? '<div class="mut"><a href="#' + esc(m.siloId) + '">' + esc(lblFull(m.siloId)) + '</a></div>' : "")
     + (m.obs ? '<div class="mut">' + esc(m.obs) + '</div>' : "")
     + (m.usuario ? '<div class="mut">Cargó: ' + esc(m.usuario) + (m.reemplazaA ? " · corrección" : "") + '</div>' : "")
-    + (!withSilo && !m.auto ? '<button class="ghost" type="button" data-fix="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;margin-top:6px;font-size:14px">Corregir o anular</button>' : "") + '</div>';
+    + (!withSilo && !m.auto ? '<button class="ghost w" type="button" data-fix="' + esc(m.id) + '" style="min-height:38px;padding:6px 12px;margin-top:6px;font-size:14px">Corregir o anular</button>' : "") + '</div>';
 }
 
 function renderSilo(){
@@ -191,7 +192,7 @@ function renderSilo(){
   if (!s) {
     const canAlta = !!parseId(current);
     el.innerHTML = !loaded ? '<p class="mut">Cargando ' + esc(lblFull(current)) + '…</p>'
-      : '<div class="card"><h2>No hay ningún silo bolsa ' + esc(lblFull(current)) + '</h2><p class="mut">' + (canAlta ? "Ese número todavía no fue cargado en esa campaña." : "Revisá el código.") + '</p><div class="row">' + (canAlta ? '<button class="pri" id="bClaim" type="button">Dar de alta el ' + esc(lbl(current)) + '</button>' : '') + '<a class="btn ghost" href="#inicio">Volver</a></div></div>';
+      : '<div class="card"><h2>No hay ningún silo bolsa ' + esc(lblFull(current)) + '</h2><p class="mut">' + (canAlta ? "Ese número todavía no fue cargado en esa campaña." : "Revisá el código.") + '</p><div class="row">' + (canAlta ? '<button class="pri w" id="bClaim" type="button">Dar de alta el ' + esc(lbl(current)) + '</button>' : '') + '<a class="btn ghost" href="#inicio">Volver</a></div></div>';
     $("bClaim")?.addEventListener("click", () => { presetCode = current; location.hash = "nuevo"; resetForm(); });
     return;
   }
@@ -199,7 +200,7 @@ function renderSilo(){
   el.innerHTML = '<div class="hero"><div class="row" style="justify-content:space-between"><span class="tag' + (baja ? " baja" : "") + '" style="' + (baja ? "" : "background:var(--wheat);color:var(--wheatInk)") + '">' + (baja ? "Dado de baja" : "Activo") + '</span><a href="#inicio" class="btn sec" style="min-height:40px">← Inicio</a></div>'
     + '<div><div class="code" style="font-size:clamp(26px,7vw,38px)">' + esc(lbl(s.codigo)) + '</div><div style="opacity:.85">Campaña ' + esc(campOf(s)) + ' · ' + esc(s.grano) + ' · ' + esc([s.campo, s.lote].filter(Boolean).join(" · ") || "Sin campo") + '</div></div>'
     + '<div><div class="big" style="color:var(--wheat)">' + fmtKg(r) + '</div><div style="opacity:.85">quedan de ' + fmtKg(s.kgInicial) + ' embolsados</div><div class="meter" style="margin-top:8px;background:rgba(255,255,255,.2)"><i style="width:' + pct.toFixed(1) + '%;background:var(--wheat)"></i></div></div>'
-    + (baja ? '' : '<div class="acts"><button class="pri" data-mov="alimentacion" type="button">Extraer para alimentación</button><button class="sec" data-mov="venta" type="button">Registrar venta</button><button class="sec" data-mov="baja" type="button">Dar de baja</button></div>')
+    + (baja ? '' : '<div class="acts w"><button class="pri" data-mov="alimentacion" type="button">Extraer para alimentación</button><button class="sec" data-mov="venta" type="button">Registrar venta</button><button class="sec" data-mov="baja" type="button">Dar de baja</button></div>')
     + '</div>'
     + '<div class="card"><h3>Datos del embolsado</h3><div class="kv" style="margin-top:10px">'
     + '<div><span>Fecha de embolsado</span><b>' + fmtDate(s.fechaEmbolsado) + '</b></div>'
@@ -215,7 +216,7 @@ function renderSilo(){
     + '<div><span>Daño / extraños</span><b>' + (c.dano != null ? esc(c.dano) + " %" : "–") + '</b></div>'
     + '</div>' + (c.obs ? '<p>' + esc(c.obs) + '</p>' : "")
     + '<p class="mut">Registrado' + (s.creadoPor ? " por " + esc(s.creadoPor) : "") + (s.creadoEn ? " el " + new Date(s.creadoEn).toLocaleDateString("es-AR") : "") + (baja && s.fechaBaja ? ' · baja el ' + fmtDate(s.fechaBaja) + ' (' + esc(s.motivoBaja || "") + ')' : "") + '</p>'
-    + '<button class="ghost" id="bEdit" type="button">Corregir datos</button></div>'
+    + '<button class="ghost w" id="bEdit" type="button">Corregir datos</button></div>'
     + '<div class="card"><h3>Movimientos</h3><div class="hist">' + (list.length ? list.map(m => movHtml(m)).join("") : '<p class="mut">Sin movimientos todavía.</p>') + '</div></div>'
   el.querySelectorAll("[data-mov]").forEach(b => b.addEventListener("click", () => openMov(b.dataset.mov)));
   el.querySelectorAll("[data-fix]").forEach(b => b.addEventListener("click", () => openMov(null, movs.find(m => m.id === b.dataset.fix))));
@@ -403,6 +404,12 @@ $("fCode").addEventListener("submit", e => {
   if (r.ok) { $("dCode").close(); location.hash = r.code; } else { $("codeErr").textContent = r.msg; $("codeErr").classList.remove("hide"); }
 });
 
+function setRol(ed){
+  puedeCargar = ed; document.body.classList.toggle("ro", !ed);
+  $("rol").textContent = ed ? "" : "Solo lectura";
+  if (!ed && !$("v-nuevo").classList.contains("hide")) location.replace("#inicio");
+}
+
 /* ---------- estado de conexión ---------- */
 function showConn(msg, isErr){ const c = $("conn"); if (!msg) { c.className = "note hide"; return; } c.className = "note" + (isErr ? " err" : ""); c.textContent = msg; }
 function showSync(){ $("sync").textContent = offline ? "Sin señal · se guarda en el teléfono" : (pend.s || pend.m) ? "Sincronizando…" : "Sincronizado"; }
@@ -422,6 +429,10 @@ if (!firebaseConfig?.apiKey) {
     unsub.forEach(f => f()); unsub = [];
     if (!u) { me = null; $("login").classList.remove("hide"); $("who").textContent = ""; return; }
     me = u.email; $("login").classList.add("hide"); $("who").textContent = u.email;
+    // Solo quien figura en la colección "editores" (id = su email) carga altas, movimientos y bajas.
+    // El resto mira. La misma regla la aplica Firestore, no solo la pantalla.
+    setRol(false);
+    unsub.push(onSnapshot(doc(fs, "editores", u.email.toLowerCase()), d => setRol(d.exists()), () => setRol(false)));
     const tm = setTimeout(() => { if (!loaded) showConn("Señal débil o sin conexión: trabajás con los datos guardados en el teléfono. Lo que cargues se sube solo cuando vuelva la señal."); }, 4000);
     unsub.push(onSnapshot(collection(fs, "silos"), {includeMetadataChanges:true}, snap => {
       silos = new Map(snap.docs.map(d => [d.id, {...d.data(), codigo:d.id}]));
@@ -429,7 +440,7 @@ if (!firebaseConfig?.apiKey) {
       if (!snap.metadata.fromCache || snap.size) { loaded = true; }
       if (!snap.metadata.fromCache) { clearTimeout(tm); showConn(""); }
       showSync(); renderAll();
-    }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos." : "Error de conexión con la base de datos.", true)));
+    }, e => showConn(e.code === "permission-denied" ? "Tu usuario no tiene acceso a los datos. Hay que entrar con un email @estanciasdonroberto.com.ar dado de alta por el administrador." : "Error de conexión con la base de datos.", true)));
     unsub.push(onSnapshot(collection(fs, "avances"), snap => { avances = {}; snap.docs.forEach(d => { const x = d.data(); const gr = {}; Object.entries(x.granos || {}).forEach(([k,v]) => { if (v) gr[k] = v; }); avances[x.campana] = gr; }); renderHome(); }, () => {}));
     unsub.push(onSnapshot(collection(fs, "movimientos"), {includeMetadataChanges:true}, snap => {
       movs = snap.docs.map(d => { const m = {id:d.id, ...d.data()}; if (m.motivo === "Diferencia al cierre") m.auto = true; return m; });

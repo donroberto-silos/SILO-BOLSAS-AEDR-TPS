@@ -107,3 +107,4 @@ nav{box-shadow:0 0 0 100vmax var(--field);clip-path:inset(0 -100vmax)}
 .av b{color:var(--wheat);font-weight:600}
 button.link{background:none;border:0;color:#fff;text-decoration:underline;font:500 14px Inter,sans-serif;min-height:32px;padding:0 4px;cursor:pointer}
 .bar .pct{font:700 18px Outfit,sans-serif;color:var(--wheat);min-width:3.5em;text-align:right}
+body.ro .w{display:none!important}

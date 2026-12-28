@@ -1,34 +1,42 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    // Silo bolsas: cualquier usuario con cuenta los ve, crea y corrige. Nadie los borra.
-    // Un alta nunca pisa a otra con el mismo número (caso de dos teléfonos sin señal):
-    // las correcciones mantienen la fecha de alta original; un alta nueva trae otra y se rechaza.
+    // Solo usuarios con email de la empresa, dados de alta por el administrador en Authentication.
+    function empresa() {
+      return request.auth != null
+        && request.auth.token.email.lower().matches('.*@estanciasdonroberto[.]com[.]ar');
+    }
+    // Quien carga datos: tiene un documento en la colección "editores" cuyo ID es su email (en minúsculas).
+    // Esa colección se administra a mano desde la consola de Firebase; la app no puede modificarla.
+    function editor() {
+      return empresa()
+        && exists(/databases/$(database)/documents/editores/$(request.auth.token.email.lower()));
+    }
+    match /editores/{email} {
+      allow read: if empresa();
+      allow write: if false;
+    }
+    // Silo bolsas: todos los de la empresa ven; solo el editor carga y corrige. Nadie borra.
+    // Un alta nunca pisa a otra con el mismo número: las correcciones conservan la fecha de alta original.
     match /silos/{id} {
-      allow read, create: if signedIn();
-      allow update: if signedIn() && request.resource.data.get('creadoEn', null) == resource.data.get('creadoEn', null);
+      allow read: if empresa();
+      allow create: if editor();
+      allow update: if editor() && request.resource.data.get('creadoEn', null) == resource.data.get('creadoEn', null);
       allow delete: if false;
     }
-    // Movimientos: no se borran ni se editan. Solo se pueden anular (queda registro de quién y por qué).
+    // Movimientos: no se borran ni se editan; el editor solo puede anularlos (queda quién y por qué).
     match /movimientos/{id} {
-      allow read, create: if signedIn();
-      allow update: if signedIn()
+      allow read: if empresa();
+      allow create: if editor();
+      allow update: if editor()
         && resource.data.get('anulado', false) != true
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['anulado', 'anuladoPor', 'anuladoEn', 'motivoAnulacion']);
       allow delete: if false;
     }
-    // Avance de cosecha por campaña y grano.
+    // Hectáreas sembradas y cosechadas por campaña.
     match /avances/{id} {
-      allow read, write: if signedIn();
-    }
-    // Lotes de etiquetas y contador de numeración.
-    match /lotes/{id} {
-      allow read, create: if signedIn();
-      allow update, delete: if false;
-    }
-    match /config/contador {
-      allow read, write: if signedIn();
+      allow read: if empresa();
+      allow write: if editor();
     }
   }
 }
