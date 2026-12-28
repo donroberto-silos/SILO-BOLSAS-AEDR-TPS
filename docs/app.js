@@ -112,12 +112,12 @@ function renderHome(){
   Object.keys(av).forEach(k => g[k] ||= {e:0, st:0});
   const ha = n => n.toLocaleString("es-AR", {maximumFractionDigits:1}) + " Ha";
   $("byGrain").innerHTML = Object.entries(g).sort((a,b) => b[1].e - a[1].e).map(([k,x]) => {
-    const a2 = av[k], has = a2?.has || 0, pct = a2?.pct || 0, hc = has * pct / 100, hf = Math.max(0, has - hc);
-    let line = "";
-    if (camp !== "*") line = '<div class="av">' + (has
-      ? ha(hc) + ' de ' + ha(has) + ' cosechadas (' + pct.toLocaleString("es-AR") + '%) · Faltan <b>' + ha(hf) + '</b>'
-      : 'Sin hectáreas sembradas cargadas') + ' <button class="link" type="button" data-av="' + esc(k) + '">' + (has ? "Editar" : "Cargar") + '</button></div>';
-    return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span>' + t(x.st) + ' de ' + t(x.e) + '</span></div>' + line + '</div>';
+    if (camp === "*") return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><i style="width:' + (x.e/mx*100).toFixed(1) + '%"></i><b style="width:' + (x.st/mx*100).toFixed(1) + '%"></b></span><span>' + t(x.st) + ' de ' + t(x.e) + '</span></div></div>';
+    const a2 = av[k], has = a2?.has || 0, hc = Math.min(has, a2?.hasCos ?? (has * (a2?.pct || 0) / 100)), pct = has ? hc / has * 100 : 0;
+    const pf = n => n.toLocaleString("es-AR", {maximumFractionDigits:1}) + "%";
+    return '<div class="gr"><div class="bar"><span>' + esc(k) + '</span><span class="dual"><b style="width:' + pct.toFixed(1) + '%"></b></span><span class="pct">' + (has ? pf(pct) : "–") + '</span></div>'
+      + '<div class="av">' + (has ? ha(hc) + ' de ' + ha(has) + ' cosechadas · Faltan <b>' + ha(has - hc) + '</b>' : 'Sin hectáreas cargadas')
+      + ' <button class="link" type="button" data-av="' + esc(k) + '">' + (has ? "Editar" : "Cargar") + '</button></div></div>';
   }).join("") || (loaded ? '<p style="margin:0;opacity:.8">Sin silo bolsas en esta campaña.</p>' : "");
   if (camp !== "*" && loaded) $("byGrain").insertAdjacentHTML("beforeend", '<button class="link" type="button" data-av="" style="justify-self:start">+ Cargar hectáreas de otro grano</button>');
   $("byGrain").querySelectorAll("[data-av]").forEach(b => b.addEventListener("click", () => openAvance(camp, b.dataset.av)));
@@ -143,7 +143,7 @@ function openAvance(camp, grano){
 }
 function fillAv(grano){
   const cur = avances[avCtx.camp]?.[grano];
-  $("avHas").value = cur?.has ?? ""; $("avPct").value = cur?.pct ?? "";
+  $("avHas").value = cur?.has ?? ""; $("avCos").value = cur?.hasCos ?? (cur?.has && cur?.pct != null ? Math.round(cur.has * cur.pct) / 100 : "");
   $("avInfo").textContent = cur?.por ? "Última carga: " + cur.por + (cur.en ? " el " + new Date(cur.en).toLocaleDateString("es-AR") : "") : "";
 }
 $("avGrano").addEventListener("change", () => fillAv($("avGrano").value));
@@ -151,12 +151,13 @@ $("avCancel").addEventListener("click", () => $("dAv").close());
 $("fAv").addEventListener("submit", e => {
   e.preventDefault();
   const num = id => $(id).value === "" ? null : +String($(id).value).replace(",", "."), err = m => { $("avErr").textContent = m; $("avErr").classList.remove("hide"); };
-  const grano = $("avGrano").value, has = num("avHas"), pct = num("avPct") ?? 0;
+  const grano = $("avGrano").value, has = num("avHas"), hasCos = num("avCos") ?? 0;
   if (!grano) return err("Elegí el grano.");
   if (has !== null && !(has > 0)) return err("Las hectáreas sembradas tienen que ser mayores a 0.");
-  if (!(pct >= 0 && pct <= 100)) return err("El avance va de 0 a 100%.");
+  if (!(hasCos >= 0)) return err("Las hectáreas cosechadas no pueden ser negativas.");
+  if (has !== null && hasCos > has) return err("Las hectáreas cosechadas no pueden superar a las sembradas.");
   const b = writeBatch(fs);
-  b.set(doc(fs, "avances", campId(avCtx.camp)), {campana:avCtx.camp, granos:{[grano]: has === null ? null : {has, pct, rinde:null, por:me, en:Date.now()}}}, {merge:true});
+  b.set(doc(fs, "avances", campId(avCtx.camp)), {campana:avCtx.camp, granos:{[grano]: has === null ? null : {has, hasCos, pct:null, rinde:null, por:me, en:Date.now()}}}, {merge:true});
   commit(b); $("dAv").close();
 });
 
